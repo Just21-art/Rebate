@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Rebate - Alpha 0.9 (Highway Traffic)</title>
+    <title>Rebate - Alpha 0.10 (Lanes & Collisions)</title>
     <style>
         body { margin: 0; padding: 0; overflow: hidden; background: #111; touch-action: none; font-family: Arial; }
         canvas { display: block; }
@@ -22,7 +22,7 @@
     </style>
 </head>
 <body>
-    <div id="ui">Rebate Alpha 0.9<br>WASD / Джойстик<br>Трафик на шоссе</div>
+    <div id="ui">Rebate Alpha 0.10<br>WASD / Джойстик<br>Полосы и столкновения</div>
     <div id="joystick-base"><div id="joystick-stick"></div></div>
     <canvas id="gameCanvas"></canvas>
 
@@ -61,30 +61,35 @@
             color: '#ffd700'
         };
 
-        // --- МАШИНЫ ИИ (ТОЛЬКО ПО ШОССЕ) ---
+        // --- МАШИНЫ ИИ ---
         const aiCars = [];
         
-        function spawnCar(x, y, dir, color) {
+        // Функция спавна машины. Смещение (offset) нужно для движения по полосам
+        function spawnCar(startX, startY, dir, color) {
             aiCars.push({
-                x: x, y: y,
+                x: startX, y: startY,
                 w: 30, h: 40,
-                dir: dir, // 0 - вправо, 1 - влево, 2 - вниз, 3 - вверх
-                speed: 2,
-                color: color
+                dir: dir, 
+                speed: 2.5,
+                color: color,
+                stopped: false // Флаг остановки
             });
         }
 
-        // Спавним 5 машин на дорогах (вертикальные и горизонтальные)
-        // Горизонтальная дорога (y = 2 * tileSize + 50)
-        spawnCar(1 * tileSize, 2 * tileSize + 50, 0, '#e94560'); // Красная вправо
-        spawnCar(5 * tileSize, 2 * tileSize + 50, 1, '#4dabf7'); // Синяя влево
+        // Спавним машины со смещением к правой стороне дороги (как в реальной жизни)
+        // dir 0: вправо (смещение вниз), dir 1: влево (смещение вверх), dir 2: вниз (смещение влево), dir 3: вверх (смещение вправо)
         
-        // Вертикальная дорога (x = 3 * tileSize + 50)
-        spawnCar(3 * tileSize + 50, 1 * tileSize, 2, '#51cf66'); // Зеленая вниз
-        spawnCar(3 * tileSize + 50, 5 * tileSize, 3, '#fca311'); // Оранжевая вверх
+        // Горизонтальная дорога (y = 2 * tileSize) -> смещаем на +25 вниз
+        spawnCar(0, 2 * tileSize + 25, 0, '#e94560'); // Красная вправо
+        spawnCar(7 * tileSize, 2 * tileSize - 25, 1, '#4dabf7'); // Синяя влево
         
-        // Еще одна на горизонтальной дороге
-        spawnCar(4 * tileSize, 6 * tileSize + 50, 0, '#9d4edd'); // Фиолетовая вправо
+        // Вертикальная дорога (x = 3 * tileSize) -> смещаем на -25 влево
+        spawnCar(3 * tileSize - 25, 0, 2, '#51cf66'); // Зеленая вниз
+        spawnCar(3 * tileSize + 25, 7 * tileSize, 3, '#fca311'); // Оранжевая вверх
+        
+        // Вторая горизонтальная дорога (y = 6 * tileSize)
+        spawnCar(5 * tileSize, 6 * tileSize + 25, 0, '#9d4edd'); // Фиолетовая вправо
+
 
         // --- КАМЕРА ---
         const camera = { x: 0, y: 0 };
@@ -131,7 +136,7 @@
             });
         }
 
-        // --- КОЛЛИЗИИ СТЕН (ТОЛЬКО ДЛЯ ИГРОКА) ---
+        // --- КОЛЛИЗИИ ---
         function checkWallCollision(newX, newY, sizeW, sizeH) {
             const halfW = sizeW / 2;
             const halfH = sizeH / 2;
@@ -149,6 +154,14 @@
                 } else { return true; }
             }
             return false;
+        }
+
+        // Простая проверка пересечения прямоугольников (для машин и игрока)
+        function checkRectCollision(r1, r2) {
+            return (r1.x - r1.w/2 < r2.x + r2.w/2 &&
+                    r1.x + r1.w/2 > r2.x - r2.w/2 &&
+                    r1.y - r1.h/2 < r2.y + r2.h/2 &&
+                    r1.y + r1.h/2 > r2.y - r2.h/2);
         }
 
         // --- ОБНОВЛЕНИЕ ---
@@ -183,18 +196,38 @@
                 if (!checkWallCollision(player.x, newY, player.size, player.size/1.5)) player.y = newY;
             }
 
-            // --- ДВИЖЕНИЕ МАШИН ИИ (ПРОСТО ПО ПРЯМОЙ) ---
+            // --- ДВИЖЕНИЕ МАШИН ИИ ---
             for (let car of aiCars) {
-                if (car.dir === 0) car.x += car.speed; // Вправо
-                if (car.dir === 1) car.x -= car.speed; // Влево
-                if (car.dir === 2) car.y += car.speed; // Вниз
-                if (car.dir === 3) car.y -= car.speed; // Вверх
+                // Если машина остановилась из-за столкновения, пропускаем её
+                if (car.stopped) continue;
 
-                // Зацикливаем машины, чтобы они не уезжали далеко
-                if (car.x > 10 * tileSize) car.x = 0;
-                if (car.x < 0) car.x = 10 * tileSize;
-                if (car.y > 10 * tileSize) car.y = 0;
-                if (car.y < 0) car.y = 10 * tileSize;
+                // Вычисляем следующую позицию
+                let nextX = car.x;
+                let nextY = car.y;
+
+                if (car.dir === 0) nextX += car.speed; // Вправо
+                if (car.dir === 1) nextX -= car.speed; // Влево
+                if (car.dir === 2) nextY += car.speed; // Вниз
+                if (car.dir === 3) nextY -= car.speed; // Вверх
+
+                // Проверяем столкновение с ИГРОКОМ
+                let playerBox = {x: player.x, y: player.y, w: player.size, h: player.size/1.5};
+                let carBoxNext = {x: nextX, y: nextY, w: car.w, h: car.h};
+
+                if (checkRectCollision(playerBox, carBoxNext)) {
+                    car.stopped = true; // Машина остановилась
+                    // Опционально: можно добавить звук удара или эффект
+                } else {
+                    // Если столкновения нет, двигаем
+                    car.x = nextX;
+                    car.y = nextY;
+                }
+
+                // Зацикливаем машины (если уехали за карту)
+                if (car.x > 8 * tileSize) car.x = 0;
+                if (car.x < 0) car.x = 8 * tileSize;
+                if (car.y > 8 * tileSize) car.y = 0;
+                if (car.y < 0) car.y = 8 * tileSize;
             }
 
             camera.x = player.x - W / 2;
@@ -255,7 +288,6 @@
                 ctx.save();
                 ctx.translate(car.x, car.y);
                 
-                // Поворот в зависимости от направления
                 let angle = 0;
                 if (car.dir === 0) angle = Math.PI/2;
                 if (car.dir === 1) angle = -Math.PI/2;
@@ -266,8 +298,11 @@
                 
                 ctx.fillStyle = 'rgba(0,0,0,0.5)';
                 ctx.fillRect(-car.w/2 + 2, -car.h/3 + 2, car.w, car.h/1.5);
-                ctx.fillStyle = car.color;
+                
+                // Если машина остановилась, делаем её чуть темнее
+                ctx.fillStyle = car.stopped ? '#555' : car.color;
                 ctx.fillRect(-car.w/2, -car.h/3, car.w, car.h/1.5);
+                
                 ctx.fillStyle = '#111';
                 ctx.fillRect(car.w/6, -car.h/4, car.w/3, car.h/2);
                 ctx.restore();
