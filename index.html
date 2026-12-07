@@ -3,11 +3,33 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Rebate - Alpha 0.10 (Lanes & Collisions)</title>
+    <title>Rebate - Alpha 0.18 (Final Bug Fix)</title>
     <style>
-        body { margin: 0; padding: 0; overflow: hidden; background: #111; touch-action: none; font-family: Arial; }
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { overflow: hidden; background: #111; touch-action: none; }
         canvas { display: block; }
-        #ui { position: absolute; top: 10px; left: 10px; color: white; font-size: 14px; z-index: 10; pointer-events: none; background: rgba(0,0,0,0.5); padding: 5px; border-radius: 5px; }
+        
+        #menu {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; z-index: 100; color: white;
+        }
+        .game-title {
+            font-size: 80px; font-weight: 100; letter-spacing: 15px;
+            color: #ffffff; text-transform: uppercase;
+            margin-bottom: 80px; text-shadow: 0 0 20px rgba(255,255,255,0.3);
+        }
+        .menu-btn {
+            padding: 18px 40px; font-size: 22px; border: none; border-radius: 12px;
+            font-weight: bold; cursor: pointer; margin-bottom: 20px;
+            width: 80%; max-width: 300px; transition: 0.3s;
+        }
+        .btn-play { background: #ffffff; color: #000; }
+        .btn-play:hover { background: #cccccc; }
+        .btn-settings { background: #333; color: #888; cursor: not-allowed; }
+        
+        #ui { position: absolute; top: 10px; left: 10px; color: white; font-size: 14px; z-index: 10; pointer-events: none; background: rgba(0,0,0,0.5); padding: 5px; border-radius: 5px; display: none; }
+        #backToMenuBtn { position: absolute; top: 15px; right: 15px; padding: 10px 15px; background: rgba(255,255,255,0.1); border: 2px solid #fff; color: white; border-radius: 10px; font-weight: bold; cursor: pointer; z-index: 50; display: none; }
         
         #joystick-base {
             position: absolute; bottom: 30px; left: 30px; width: 120px; height: 120px;
@@ -22,7 +44,15 @@
     </style>
 </head>
 <body>
-    <div id="ui">Rebate Alpha 0.10<br>WASD / Джойстик<br>Полосы и столкновения</div>
+
+    <div id="menu">
+        <div class="game-title">Rebate</div>
+        <button class="menu-btn btn-play" id="startBtn">▶ ИГРАТЬ</button>
+        <button class="menu-btn btn-settings" disabled>⚙ НАСТРОЙКИ</button>
+    </div>
+
+    <div id="ui">Rebate Alpha 0.18<br>WASD / Джойстик</div>
+    <button id="backToMenuBtn">🏠 МЕНЮ</button>
     <div id="joystick-base"><div id="joystick-stick"></div></div>
     <canvas id="gameCanvas"></canvas>
 
@@ -30,7 +60,8 @@
         const canvas = document.getElementById('gameCanvas');
         const ctx = canvas.getContext('2d');
         let W, H;
-        const tileSize = 100; 
+        const tileSize = 150; 
+        const LANE_OFFSET = 35;
 
         function resize() {
             W = canvas.width = window.innerWidth;
@@ -39,7 +70,6 @@
         window.addEventListener('resize', resize);
         resize();
 
-        // --- ГОРОД ---
         const map = [
             [1, 1, 1, 0, 1, 1, 1],
             [1, 1, 1, 0, 1, 1, 1],
@@ -51,50 +81,59 @@
             [1, 1, 1, 0, 1, 1, 1]
         ];
 
-        // --- ИГРОК ---
         const player = {
             x: 3 * tileSize + tileSize/2,
             y: 2 * tileSize + tileSize/2,
-            size: 30,
-            speed: 4,
+            size: 40,
+            speed: 5,
             angle: 0, 
             color: '#ffd700'
         };
 
-        // --- МАШИНЫ ИИ ---
         const aiCars = [];
-        
-        // Функция спавна машины. Смещение (offset) нужно для движения по полосам
-        function spawnCar(startX, startY, dir, color) {
+        const DIRS = [
+            { x: 1, y: 0, angle: Math.PI/2 },  
+            { x: 0, y: 1, angle: Math.PI },    
+            { x: -1, y: 0, angle: -Math.PI/2 },
+            { x: 0, y: -1, angle: 0 }          
+        ];
+
+        function spawnAiCar(startGridX, startGridY, dirIndex, color) {
+            let x = startGridX * tileSize + tileSize/2;
+            let y = startGridY * tileSize + tileSize/2;
+            
+            if (dirIndex === 0) y += LANE_OFFSET;
+            if (dirIndex === 2) y -= LANE_OFFSET;
+            if (dirIndex === 1) x -= LANE_OFFSET;
+            if (dirIndex === 3) x += LANE_OFFSET;
+
             aiCars.push({
-                x: startX, y: startY,
-                w: 30, h: 40,
-                dir: dir, 
-                speed: 2.5,
-                color: color,
-                stopped: false // Флаг остановки
+                x: x, y: y,
+                w: 40, h: 50,
+                dir: dirIndex, 
+                speed: 3,
+                color: color
             });
         }
 
-        // Спавним машины со смещением к правой стороне дороги (как в реальной жизни)
-        // dir 0: вправо (смещение вниз), dir 1: влево (смещение вверх), dir 2: вниз (смещение влево), dir 3: вверх (смещение вправо)
-        
-        // Горизонтальная дорога (y = 2 * tileSize) -> смещаем на +25 вниз
-        spawnCar(0, 2 * tileSize + 25, 0, '#e94560'); // Красная вправо
-        spawnCar(7 * tileSize, 2 * tileSize - 25, 1, '#4dabf7'); // Синяя влево
-        
-        // Вертикальная дорога (x = 3 * tileSize) -> смещаем на -25 влево
-        spawnCar(3 * tileSize - 25, 0, 2, '#51cf66'); // Зеленая вниз
-        spawnCar(3 * tileSize + 25, 7 * tileSize, 3, '#fca311'); // Оранжевая вверх
-        
-        // Вторая горизонтальная дорога (y = 6 * tileSize)
-        spawnCar(5 * tileSize, 6 * tileSize + 25, 0, '#9d4edd'); // Фиолетовая вправо
+        let gameActive = false;
+        let animationId = null;
 
+        function initGame() {
+            aiCars.length = 0;
+            spawnAiCar(3, 2, 0, '#e94560');
+            spawnAiCar(5, 2, 2, '#4dabf7');
+            spawnAiCar(3, 1, 1, '#51cf66');
+            spawnAiCar(3, 5, 3, '#9d4edd');
+            spawnAiCar(1, 6, 0, '#fca311');
+            
+            player.x = 3 * tileSize + tileSize/2;
+            player.y = 2 * tileSize + tileSize/2;
+            player.angle = 0;
+            gameActive = true;
+        }
 
-        // --- КАМЕРА ---
         const camera = { x: 0, y: 0 };
-
-        // --- УПРАВЛЕНИЕ ---
         const keys = {};
         window.addEventListener('keydown', e => keys[e.key] = true);
         window.addEventListener('keyup', e => keys[e.key] = false);
@@ -112,6 +151,7 @@
             const centerY = baseRect.top + baseRect.height / 2;
 
             canvas.addEventListener('touchstart', e => {
+                if (!gameActive) return;
                 const touch = e.touches[0];
                 if (touch.clientX < W/2 && touch.clientY > H/2) {
                     joyActive = true;
@@ -136,7 +176,6 @@
             });
         }
 
-        // --- КОЛЛИЗИИ ---
         function checkWallCollision(newX, newY, sizeW, sizeH) {
             const halfW = sizeW / 2;
             const halfH = sizeH / 2;
@@ -156,20 +195,11 @@
             return false;
         }
 
-        // Простая проверка пересечения прямоугольников (для машин и игрока)
-        function checkRectCollision(r1, r2) {
-            return (r1.x - r1.w/2 < r2.x + r2.w/2 &&
-                    r1.x + r1.w/2 > r2.x - r2.w/2 &&
-                    r1.y - r1.h/2 < r2.y + r2.h/2 &&
-                    r1.y + r1.h/2 > r2.y - r2.h/2);
-        }
-
-        // --- ОБНОВЛЕНИЕ ---
         function update() {
-            // --- ИГРОК ---
+            if (!gameActive) return;
+
             let moveX = 0;
             let moveY = 0;
-
             if (keys['w'] || keys['ArrowUp'] || keys['ц']) moveY -= 1;
             if (keys['s'] || keys['ArrowDown'] || keys['ы']) moveY += 1;
             if (keys['a'] || keys['ArrowLeft'] || keys['ф']) moveX -= 1;
@@ -196,54 +226,67 @@
                 if (!checkWallCollision(player.x, newY, player.size, player.size/1.5)) player.y = newY;
             }
 
-            // --- ДВИЖЕНИЕ МАШИН ИИ ---
+            // --- ТРАФИК ---
             for (let car of aiCars) {
-                // Если машина остановилась из-за столкновения, пропускаем её
-                if (car.stopped) continue;
+                let gridX = Math.floor(car.x / tileSize);
+                let gridY = Math.floor(car.y / tileSize);
 
-                // Вычисляем следующую позицию
-                let nextX = car.x;
-                let nextY = car.y;
+                let nextGridX = gridX + DIRS[car.dir].x;
+                let nextGridY = gridY + DIRS[car.dir].y;
 
-                if (car.dir === 0) nextX += car.speed; // Вправо
-                if (car.dir === 1) nextX -= car.speed; // Влево
-                if (car.dir === 2) nextY += car.speed; // Вниз
-                if (car.dir === 3) nextY -= car.speed; // Вверх
+                // Если впереди стена/край, проверяем куда можно повернуть
+                if (nextGridX < 0 || nextGridX >= map[0].length || nextGridY < 0 || nextGridY >= map.length || map[nextGridY][nextGridX] === 1) {
+                    let possibleDirs = [];
+                    if (gridY + 1 < map.length && map[gridY + 1][gridX] === 0) possibleDirs.push(1);
+                    if (gridY - 1 >= 0 && map[gridY - 1][gridX] === 0) possibleDirs.push(3);
+                    if (gridX + 1 < map[0].length && map[gridY][gridX + 1] === 0) possibleDirs.push(0);
+                    if (gridX - 1 >= 0 && map[gridY][gridX - 1] === 0) possibleDirs.push(2);
 
-                // Проверяем столкновение с ИГРОКОМ
-                let playerBox = {x: player.x, y: player.y, w: player.size, h: player.size/1.5};
-                let carBoxNext = {x: nextX, y: nextY, w: car.w, h: car.h};
+                    let oppositeDir = (car.dir + 2) % 4;
+                    possibleDirs = possibleDirs.filter(d => d !== oppositeDir);
 
-                if (checkRectCollision(playerBox, carBoxNext)) {
-                    car.stopped = true; // Машина остановилась
-                    // Опционально: можно добавить звук удара или эффект
-                } else {
-                    // Если столкновения нет, двигаем
-                    car.x = nextX;
-                    car.y = nextY;
+                    if (possibleDirs.length > 0) {
+                        car.dir = possibleDirs[Math.floor(Math.random() * possibleDirs.length)];
+                    } else {
+                        // Если тупик - просто разворачиваемся
+                        car.dir = oppositeDir;
+                    }
                 }
 
-                // Зацикливаем машины (если уехали за карту)
-                if (car.x > 8 * tileSize) car.x = 0;
-                if (car.x < 0) car.x = 8 * tileSize;
-                if (car.y > 8 * tileSize) car.y = 0;
-                if (car.y < 0) car.y = 8 * tileSize;
+                // Двигаем машину
+                car.x += DIRS[car.dir].x * car.speed;
+                car.y += DIRS[car.dir].y * car.speed;
+
+                // Удержание на полосе
+                if (car.dir === 0 || car.dir === 2) {
+                    let targetY = (gridY * tileSize + tileSize/2) + (car.dir === 0 ? LANE_OFFSET : -LANE_OFFSET);
+                    car.y += (targetY - car.y) * 0.1;
+                } else {
+                    let targetX = (gridX * tileSize + tileSize/2) + (car.dir === 1 ? -LANE_OFFSET : LANE_OFFSET);
+                    car.x += (targetX - car.x) * 0.1;
+                }
+
+                // САМОЕ ВАЖНОЕ: если машина уехала за пределы карты, телепортируем её в начало
+                if (car.x < -200) car.x = 8 * tileSize + 100;
+                if (car.x > 8 * tileSize + 200) car.x = -100;
+                if (car.y < -200) car.y = 8 * tileSize + 100;
+                if (car.y > 8 * tileSize + 200) car.y = -100;
             }
 
             camera.x = player.x - W / 2;
             camera.y = player.y - H / 2;
         }
 
-        // --- ОТРИСОВКА ---
         function draw() {
             ctx.clearRect(0, 0, W, H);
-            ctx.fillStyle = '#222'; 
+            ctx.fillStyle = '#1a1a1a'; 
             ctx.fillRect(0, 0, W, H);
+
+            if (!gameActive) return;
 
             ctx.save();
             ctx.translate(-camera.x, -camera.y);
 
-            // Рисуем город
             for (let y = 0; y < map.length; y++) {
                 for (let x = 0; x < map[y].length; x++) {
                     let px = x * tileSize;
@@ -253,21 +296,22 @@
                         ctx.fillStyle = '#444';
                         ctx.fillRect(px, py, tileSize, tileSize);
                         ctx.fillStyle = '#333';
-                        ctx.fillRect(px + 5, py + 5, tileSize - 10, tileSize - 10);
+                        ctx.fillRect(px + 10, py + 10, tileSize - 20, tileSize - 20);
                         ctx.fillStyle = '#ffeb3b';
-                        for(let i=0; i<3; i++){
-                            for(let j=0; j<3; j++){
+                        for(let i=0; i<4; i++){
+                            for(let j=0; j<4; j++){
                                 if(Math.random() > 0.5) {
-                                    ctx.fillRect(px + 20 + i*25, py + 20 + j*25, 10, 10);
+                                    ctx.fillRect(px + 30 + i*30, py + 30 + j*30, 15, 15);
                                 }
                             }
                         }
                     } else {
-                        ctx.fillStyle = '#1a1a1a';
+                        ctx.fillStyle = '#222';
                         ctx.fillRect(px, py, tileSize, tileSize);
+                        
                         ctx.strokeStyle = '#ffaa00';
-                        ctx.lineWidth = 3;
-                        ctx.setLineDash([15, 15]);
+                        ctx.lineWidth = 4;
+                        ctx.setLineDash([20, 20]);
                         ctx.beginPath();
                         if(x+1 < map[y].length && map[y][x+1] === 0) {
                             ctx.moveTo(px + tileSize/2, py + tileSize/2);
@@ -283,37 +327,24 @@
                 }
             }
 
-            // Рисуем ИИ машины
             for (let car of aiCars) {
                 ctx.save();
                 ctx.translate(car.x, car.y);
-                
-                let angle = 0;
-                if (car.dir === 0) angle = Math.PI/2;
-                if (car.dir === 1) angle = -Math.PI/2;
-                if (car.dir === 2) angle = Math.PI;
-                if (car.dir === 3) angle = 0;
-                
-                ctx.rotate(angle);
-                
+                ctx.rotate(DIRS[car.dir].angle);
                 ctx.fillStyle = 'rgba(0,0,0,0.5)';
-                ctx.fillRect(-car.w/2 + 2, -car.h/3 + 2, car.w, car.h/1.5);
-                
-                // Если машина остановилась, делаем её чуть темнее
-                ctx.fillStyle = car.stopped ? '#555' : car.color;
+                ctx.fillRect(-car.w/2 + 3, -car.h/3 + 3, car.w, car.h/1.5);
+                ctx.fillStyle = car.color;
                 ctx.fillRect(-car.w/2, -car.h/3, car.w, car.h/1.5);
-                
                 ctx.fillStyle = '#111';
                 ctx.fillRect(car.w/6, -car.h/4, car.w/3, car.h/2);
                 ctx.restore();
             }
 
-            // Рисуем игрока
             ctx.save();
             ctx.translate(player.x, player.y);
             ctx.rotate(player.angle);
             ctx.fillStyle = 'rgba(0,0,0,0.5)';
-            ctx.fillRect(-player.size/2 + 2, -player.size/3 + 2, player.size, player.size/1.5);
+            ctx.fillRect(-player.size/2 + 3, -player.size/3 + 3, player.size, player.size/1.5);
             ctx.fillStyle = player.color;
             ctx.fillRect(-player.size/2, -player.size/3, player.size, player.size/1.5);
             ctx.fillStyle = '#111';
@@ -326,10 +357,32 @@
         function gameLoop() {
             update();
             draw();
-            requestAnimationFrame(gameLoop);
+            animationId = requestAnimationFrame(gameLoop);
         }
 
-        requestAnimationFrame(gameLoop);
+        document.getElementById('startBtn').addEventListener('click', () => {
+            document.getElementById('menu').style.display = 'none';
+            document.getElementById('ui').style.display = 'block';
+            document.getElementById('backToMenuBtn').style.display = 'block';
+            joyBase.style.display = 'block'; 
+            resize();
+            initGame();
+            
+            if (animationId) cancelAnimationFrame(animationId);
+            gameLoop();
+        });
+
+        document.getElementById('backToMenuBtn').addEventListener('click', () => {
+            gameActive = false;
+            document.getElementById('menu').style.display = 'flex';
+            document.getElementById('ui').style.display = 'none';
+            document.getElementById('backToMenuBtn').style.display = 'none';
+            joyBase.style.display = 'none'; 
+            if (animationId) cancelAnimationFrame(animationId);
+            animationId = null;
+        });
+
+        resize();
     </script>
 </body>
 </html>
