@@ -1,517 +1,303 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Rebate - Alpha 0.24 (Fixed Pedestrians)</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-        body { overflow: hidden; background: #111; touch-action: none; }
-        canvas { display: block; }
-        
-        /* Меню */
-        #menu {
-            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: #000; display: flex; flex-direction: column;
-            align-items: center; justify-content: center; z-index: 100; color: white;
-        }
-        .game-title {
-            font-size: 80px; font-weight: 100; letter-spacing: 15px;
-            color: #ffffff; text-transform: uppercase;
-            margin-bottom: 80px; text-shadow: 0 0 20px rgba(255,255,255,0.3);
-        }
-        .menu-btn {
-            padding: 18px 40px; font-size: 22px; border: none; border-radius: 12px;
-            font-weight: bold; cursor: pointer; margin-bottom: 20px;
-            width: 80%; max-width: 300px; transition: 0.3s;
-        }
-        .btn-play { background: #ffffff; color: #000; }
-        .btn-play:hover { background: #cccccc; }
-        .btn-settings { background: #333; color: #888; cursor: not-allowed; }
-        
-        /* Игровой интерфейс */
-        #ui { position: absolute; top: 10px; left: 10px; color: white; font-size: 14px; z-index: 10; pointer-events: none; background: rgba(0,0,0,0.5); padding: 5px; border-radius: 5px; display: none; }
-        #backToMenuBtn { position: absolute; top: 15px; right: 15px; padding: 10px 15px; background: rgba(255,255,255,0.1); border: 2px solid #fff; color: white; border-radius: 10px; font-weight: bold; cursor: pointer; z-index: 50; display: none; }
-        
-        #joystick-base {
-            position: absolute; bottom: 30px; left: 30px; width: 120px; height: 120px;
-            background: rgba(255,255,255,0.1); border: 2px solid rgba(255,255,255,0.3);
-            border-radius: 50%; z-index: 20; display: none;
-        }
-        #joystick-stick {
-            position: absolute; top: 35px; left: 35px; width: 50px; height: 50px;
-            background: rgba(255,255,255,0.5); border-radius: 50%; z-index: 21;
-            pointer-events: none;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Rebate - Alpha 0.25</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',sans-serif}
+body{overflow:hidden;background:#111;touch-action:none}
+canvas{display:block}
+#menu{position:fixed;top:0;left:0;width:100%;height:100%;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;color:#fff}
+.game-title{font-size:80px;font-weight:100;letter-spacing:15px;text-transform:uppercase;margin-bottom:80px;text-shadow:0 0 20px rgba(255,255,255,.3)}
+.menu-btn{padding:18px 40px;font-size:22px;border:none;border-radius:12px;font-weight:bold;cursor:pointer;margin-bottom:20px;width:80%;max-width:300px;transition:.3s}
+.btn-play{background:#fff;color:#000}.btn-play:hover{background:#ccc}
+.btn-settings{background:#333;color:#888;cursor:not-allowed}
+#ui{position:absolute;top:10px;left:10px;color:#fff;font-size:14px;z-index:10;pointer-events:none;background:rgba(0,0,0,.5);padding:5px;border-radius:5px;display:none}
+#backToMenuBtn{position:absolute;top:15px;right:15px;padding:10px 15px;background:rgba(255,255,255,.1);border:2px solid #fff;color:#fff;border-radius:10px;font-weight:bold;cursor:pointer;z-index:50;display:none}
+#joystick-base{position:absolute;bottom:30px;left:30px;width:120px;height:120px;background:rgba(255,255,255,.1);border:2px solid rgba(255,255,255,.3);border-radius:50%;z-index:20;display:none}
+#joystick-stick{position:absolute;top:35px;left:35px;width:50px;height:50px;background:rgba(255,255,255,.5);border-radius:50%;z-index:21;pointer-events:none}
+</style>
 </head>
 <body>
+<div id="menu">
+<div class="game-title">Rebate</div>
+<button class="menu-btn btn-play" id="startBtn">▶ ИГРАТЬ</button>
+<button class="menu-btn btn-settings" disabled>⚙ НАСТРОЙКИ</button>
+</div>
+<div id="ui">Rebate Alpha 0.25<br>WASD / Джойстик</div>
+<button id="backToMenuBtn">🏠 МЕНЮ</button>
+<div id="joystick-base"><div id="joystick-stick"></div></div>
+<canvas id="gameCanvas"></canvas>
+<script>
+const canvas=document.getElementById('gameCanvas'),ctx=canvas.getContext('2d');
+let W,H;
+const tileSize=150,LANE_OFFSET=35,SIDEWALK_WIDTH=25;
+function resize(){W=canvas.width=window.innerWidth;H=canvas.height=window.innerHeight}
+window.addEventListener('resize',resize);resize();
+const map=[
+[1,1,1,0,1,1,1],
+[1,1,1,0,1,1,1],
+[0,0,0,0,0,0,0],
+[1,1,1,0,1,1,1],
+[1,1,1,0,1,1,1],
+[1,1,1,0,1,1,1],
+[0,0,0,0,0,0,0],
+[1,1,1,0,1,1,1]
+];
+const player={x:3*tileSize+tileSize/2,y:2*tileSize+tileSize/2,size:40,speed:5,angle:0,color:'#ffd700'};
+const aiCars=[],pedestrians=[];
+const DIRS=[{x:1,y:0,angle:0},{x:0,y:1,angle:Math.PI/2},{x:-1,y:0,angle:Math.PI},{x:0,y:-1,angle:-Math.PI/2}];
+const PEDESTRIAN_COLORS=['#ff9999','#99ff99','#9999ff','#ffff99','#ff99ff','#99ffff'];
 
-    <div id="menu">
-        <div class="game-title">Rebate</div>
-        <button class="menu-btn btn-play" id="startBtn">▶ ИГРАТЬ</button>
-        <button class="menu-btn btn-settings" disabled>⚙ НАСТРОЙКИ</button>
-    </div>
+function spawnPedestrian(){
+let validCells=[];
+for(let y=0;y<map.length;y++)for(let x=0;x<map[y].length;x++)if(map[y][x]===1){
+if(y+1<map.length&&map[y+1][x]===0)validCells.push({x,y,side:'bottom'});
+if(y-1>=0&&map[y-1][x]===0)validCells.push({x,y,side:'top'});
+if(x+1<map[0].length&&map[y][x+1]===0)validCells.push({x,y,side:'right'});
+if(x-1>=0&&map[y][x-1]===0)validCells.push({x,y,side:'left'});
+}
+if(!validCells.length)return;
+let cell=validCells[Math.floor(Math.random()*validCells.length)],px,py,dir,offset=SIDEWALK_WIDTH/2;
+if(cell.side==='bottom'){px=cell.x*tileSize+tileSize/2;py=(cell.y+1)*tileSize-offset;dir=Math.random()<.5?2:0}
+else if(cell.side==='top'){px=cell.x*tileSize+tileSize/2;py=cell.y*tileSize+offset;dir=Math.random()<.5?2:0}
+else if(cell.side==='right'){px=(cell.x+1)*tileSize-offset;py=cell.y*tileSize+tileSize/2;dir=Math.random()<.5?1:3}
+else{px=cell.x*tileSize+offset;py=cell.y*tileSize+tileSize/2;dir=Math.random()<.5?1:3}
+pedestrians.push({x:px,y:py,r:8,dir,speed:1.2,color:PEDESTRIAN_COLORS[Math.floor(Math.random()*PEDESTRIAN_COLORS.length)],dead:false});
+}
 
-    <div id="ui">Rebate Alpha 0.24<br>WASD / Джойстик</div>
-    <button id="backToMenuBtn">🏠 МЕНЮ</button>
-    <div id="joystick-base"><div id="joystick-stick"></div></div>
-    <canvas id="gameCanvas"></canvas>
+function spawnAiCar(gx,gy,dirIndex,color){
+let x=gx*tileSize+tileSize/2,y=gy*tileSize+tileSize/2;
+if(dirIndex===0)y+=LANE_OFFSET;
+if(dirIndex===2)y-=LANE_OFFSET;
+if(dirIndex===1)x-=LANE_OFFSET;
+if(dirIndex===3)x+=LANE_OFFSET;
+aiCars.push({x,y,w:40,h:50,dir:dirIndex,speed:3,color});
+}
 
-    <script>
-        const canvas = document.getElementById('gameCanvas');
-        const ctx = canvas.getContext('2d');
-        let W, H;
-        const tileSize = 150; 
-        const LANE_OFFSET = 35;
-        const SIDEWALK_WIDTH = 25; 
+let gameActive=false,animationId=null;
+function initGame(){
+aiCars.length=0;pedestrians.length=0;
+spawnAiCar(3,2,0,'#e94560');
+spawnAiCar(5,2,2,'#4dabf7');
+spawnAiCar(3,1,1,'#51cf66');
+spawnAiCar(3,5,3,'#9d4edd');
+spawnAiCar(1,6,0,'#fca311');
+for(let i=0;i<10;i++)spawnPedestrian();
+player.x=3*tileSize+tileSize/2;player.y=2*tileSize+tileSize/2;player.angle=0;
+gameActive=true;
+}
 
-        function resize() {
-            W = canvas.width = window.innerWidth;
-            H = canvas.height = window.innerHeight;
-        }
-        window.addEventListener('resize', resize);
-        resize();
+const camera={x:0,y:0},keys={};
+window.addEventListener('keydown',e=>keys[e.key]=true);
+window.addEventListener('keyup',e=>keys[e.key]=false);
+const joyBase=document.getElementById('joystick-base'),joyStick=document.getElementById('joystick-stick');
+let joyActive=false,joyStart={x:0,y:0},joyDir={x:0,y:0};
+if('ontouchstart' in window){
+joyBase.style.display='block';
+const baseRect=joyBase.getBoundingClientRect(),centerX=baseRect.left+baseRect.width/2,centerY=baseRect.top+baseRect.height/2;
+canvas.addEventListener('touchstart',e=>{
+if(!gameActive)return;
+const touch=e.touches[0];
+if(touch.clientX<W/2&&touch.clientY>H/2){joyActive=true;joyStart={x:centerX,y:centerY}}
+});
+canvas.addEventListener('touchmove',e=>{
+if(!joyActive)return;
+const touch=e.touches[0];
+let dx=touch.clientX-joyStart.x,dy=touch.clientY-joyStart.y,dist=Math.hypot(dx,dy),maxDist=35;
+if(dist>maxDist){dx=dx/dist*maxDist;dy=dy/dist*maxDist}
+joyStick.style.transform=`translate(${dx}px, ${dy}px)`;
+joyDir={x:dx/maxDist,y:dy/maxDist};
+});
+canvas.addEventListener('touchend',()=>{joyActive=false;joyStick.style.transform='translate(0px, 0px)';joyDir={x:0,y:0}});
+}
 
-        const map = [
-            [1, 1, 1, 0, 1, 1, 1],
-            [1, 1, 1, 0, 1, 1, 1],
-            [0, 0, 0, 0, 0, 0, 0],
-            [1, 1, 1, 0, 1, 1, 1],
-            [1, 1, 1, 0, 1, 1, 1],
-            [1, 1, 1, 0, 1, 1, 1],
-            [0, 0, 0, 0, 0, 0, 0],
-            [1, 1, 1, 0, 1, 1, 1]
-        ];
+function checkWallCollision(newX,newY,sizeW,sizeH){
+const halfW=sizeW/2,halfH=sizeH/2;
+const corners=[{x:newX-halfW,y:newY-halfH},{x:newX+halfW,y:newY-halfH},{x:newX-halfW,y:newY+halfH},{x:newX+halfW,y:newY+halfH}];
+for(let c of corners){
+const gridX=Math.floor(c.x/tileSize),gridY=Math.floor(c.y/tileSize);
+if(gridY>=0&&gridY<map.length&&gridX>=0&&gridX<map[0].length){
+if(map[gridY][gridX]===1){
+let bLeft=gridX*tileSize+SIDEWALK_WIDTH,bRight=(gridX+1)*tileSize-SIDEWALK_WIDTH,bTop=gridY*tileSize+SIDEWALK_WIDTH,bBottom=(gridY+1)*tileSize-SIDEWALK_WIDTH;
+if(c.x>bLeft&&c.x<bRight&&c.y>bTop&&c.y<bBottom)return true;
+}
+}else return true;
+}
+return false;
+}
 
-        const player = {
-            x: 3 * tileSize + tileSize/2,
-            y: 2 * tileSize + tileSize/2,
-            size: 40,
-            speed: 5,
-            angle: 0, 
-            color: '#ffd700'
-        };
+function update(){
+if(!gameActive)return;
+let moveX=0,moveY=0;
+if(keys['w']||keys['ArrowUp']||keys['ц'])moveY-=1;
+if(keys['s']||keys['ArrowDown']||keys['ы'])moveY+=1;
+if(keys['a']||keys['ArrowLeft']||keys['ф'])moveX-=1;
+if(keys['d']||keys['ArrowRight']||keys['в'])moveX+=1;
+if(Math.abs(joyDir.x)>0.2)moveX=joyDir.x;
+if(Math.abs(joyDir.y)>0.2)moveY=joyDir.y;
+if(moveX!==0||moveY!==0){
+const len=Math.hypot(moveX,moveY);
+moveX=(moveX/len)*player.speed;moveY=(moveY/len)*player.speed;
+let targetAngle=Math.atan2(moveY,moveX),diff=targetAngle-player.angle;
+while(diff<-Math.PI)diff+=Math.PI*2;
+while(diff>Math.PI)diff-=Math.PI*2;
+player.angle+=diff*0.2;
+const newX=player.x+moveX,newY=player.y+moveY;
+if(!checkWallCollision(newX,player.y,player.size,player.size/1.5))player.x=newX;
+if(!checkWallCollision(player.x,newY,player.size,player.size/1.5))player.y=newY;
+}
 
-        const aiCars = [];
-        const pedestrians = [];
-        // Направления для пешеходов (только горизонтальные и вертикальные)
-        const DIRS = [
-            { x: 1, y: 0 },  // 0: Вправо
-            { x: 0, y: 1 },  // 1: Вниз
-            { x: -1, y: 0 }, // 2: Влево
-            { x: 0, y: -1 }  // 3: Вверх
-        ];
+// ПЕШЕХОДЫ
+for(let ped of pedestrians){
+if(ped.dead)continue;
+let nextX=ped.x+DIRS[ped.dir].x*ped.speed,nextY=ped.y+DIRS[ped.dir].y*ped.speed;
+let gridX=Math.floor(nextX/tileSize),gridY=Math.floor(nextY/tileSize),hitBuilding=false;
+if(gridY>=0&&gridY<map.length&&gridX>=0&&gridX<map[0].length){
+if(map[gridY][gridX]===1){
+let bLeft=gridX*tileSize+SIDEWALK_WIDTH,bRight=(gridX+1)*tileSize-SIDEWALK_WIDTH,bTop=gridY*tileSize+SIDEWALK_WIDTH,bBottom=(gridY+1)*tileSize-SIDEWALK_WIDTH;
+if(nextX>bLeft&&nextX<bRight&&nextY>bTop&&nextY<bBottom)hitBuilding=true;
+}
+}else hitBuilding=true;
+if(hitBuilding){ped.dir=(ped.dir+2)%4;ped.x+=DIRS[ped.dir].x*ped.speed;ped.y+=DIRS[ped.dir].y*ped.speed}
+else{ped.x=nextX;ped.y=nextY}
+if(ped.x<-100)ped.x=8*tileSize+50;
+if(ped.x>8*tileSize+100)ped.x=-50;
+if(ped.y<-100)ped.y=8*tileSize+50;
+if(ped.y>8*tileSize+100)ped.y=-50;
+}
 
-        const PEDESTRIAN_COLORS = ['#ff9999', '#99ff99', '#9999ff', '#ffff99', '#ff99ff', '#99ffff'];
-        
-        // УПРОЩЕННЫЙ И НАДЕЖНЫЙ СПАВН ПЕШЕХОДОВ
-        function spawnPedestrian() {
-            let validCells = [];
-            for (let y = 0; y < map.length; y++) {
-                for (let x = 0; x < map[y].length; x++) {
-                    if (map[y][x] === 1) { 
-                        if (y + 1 < map.length && map[y + 1][x] === 0) validCells.push({x: x, y: y, side: 'bottom'});
-                        if (y - 1 >= 0 && map[y - 1][x] === 0) validCells.push({x: x, y: y, side: 'top'});
-                        if (x + 1 < map[0].length && map[y][x + 1] === 0) validCells.push({x: x, y: y, side: 'right'});
-                        if (x - 1 >= 0 && map[y][x - 1] === 0) validCells.push({x: x, y: y, side: 'left'});
-                    }
-                }
-            }
+// ТРАФИК
+for(let car of aiCars){
+let gridX=Math.floor(car.x/tileSize),gridY=Math.floor(car.y/tileSize);
+let nextGridX=gridX+DIRS[car.dir].x,nextGridY=gridY+DIRS[car.dir].y;
+if(nextGridX<0||nextGridX>=map[0].length||nextGridY<0||nextGridY>=map.length||map[nextGridY][nextGridX]===1){
+let possibleDirs=[];
+if(gridY+1<map.length&&map[gridY+1][gridX]===0)possibleDirs.push(1);
+if(gridY-1>=0&&map[gridY-1][gridX]===0)possibleDirs.push(3);
+if(gridX+1<map[0].length&&map[gridY][gridX+1]===0)possibleDirs.push(0);
+if(gridX-1>=0&&map[gridY][gridX-1]===0)possibleDirs.push(2);
+let oppositeDir=(car.dir+2)%4;
+possibleDirs=possibleDirs.filter(d=>d!==oppositeDir);
+if(possibleDirs.length>0)car.dir=possibleDirs[Math.floor(Math.random()*possibleDirs.length)];
+else car.dir=oppositeDir;
+}
+car.x+=DIRS[car.dir].x*car.speed;
+car.y+=DIRS[car.dir].y*car.speed;
+if(car.dir===0||car.dir===2){
+let targetY=(gridY*tileSize+tileSize/2)+(car.dir===0?LANE_OFFSET:-LANE_OFFSET);
+car.y+=(targetY-car.y)*0.1;
+}else{
+let targetX=(gridX*tileSize+tileSize/2)+(car.dir===1?-LANE_OFFSET:LANE_OFFSET);
+car.x+=(targetX-car.x)*0.1;
+}
+if(car.x<-200)car.x=8*tileSize+100;
+if(car.x>8*tileSize+200)car.x=-100;
+if(car.y<-200)car.y=8*tileSize+100;
+if(car.y>8*tileSize+200)car.y=-100;
+}
 
-            if (validCells.length === 0) return;
+// ФИЗИКА
+// Игрок сбивает пешеходов
+for(let ped of pedestrians){
+if(ped.dead)continue;
+const dist=Math.hypot(player.x-ped.x,player.y-ped.y);
+if(dist<player.size/2+ped.r){ped.dead=true;ped.color='#666';ped.speed=0}
+}
+// Машины сбивают пешеходов
+for(let car of aiCars){
+for(let ped of pedestrians){
+if(ped.dead)continue;
+const dist=Math.hypot(car.x-ped.x,car.y-ped.y);
+if(dist<35){ped.dead=true;ped.color='#666';ped.speed=0}
+}
+}
+// Игрок сталкивается с машинами (физика)
+for(let car of aiCars){
+const dx=player.x-car.x,dy=player.y-car.y,dist=Math.hypot(dx,dy);
+if(dist<32){
+const angle=Math.atan2(dy,dx);
+const push=(32-dist)*1.2;
+player.x+=Math.cos(angle)*push;
+player.y+=Math.sin(angle)*push;
+if(moveX||moveY){
+player.x-=Math.cos(angle)*2;
+player.y-=Math.sin(angle)*2;
+}
+car.x-=Math.cos(angle)*(32-dist);
+car.y-=Math.sin(angle)*(32-dist);
+}
+}
+camera.x=player.x-W/2;
+camera.y=player.y-H/2;
+}
 
-            let cell = validCells[Math.floor(Math.random() * validCells.length)];
-            let px, py, dir;
-            let offset = SIDEWALK_WIDTH / 2; // Центр тротуара
+function draw(){
+ctx.clearRect(0,0,W,H);
+ctx.fillStyle='#1a1a1a';ctx.fillRect(0,0,W,H);
+if(!gameActive)return;
+ctx.save();ctx.translate(-camera.x,-camera.y);
+for(let y=0;y<map.length;y++)for(let x=0;x<map[y].length;x++){
+let px=x*tileSize,py=y*tileSize;
+if(map[y][x]===1){
+ctx.fillStyle='#666';ctx.fillRect(px,py,tileSize,tileSize);
+let buildingSize=tileSize-SIDEWALK_WIDTH*2,offset=SIDEWALK_WIDTH;
+ctx.fillStyle='#444';ctx.fillRect(px+offset,py+offset,buildingSize,buildingSize);
+ctx.fillStyle='#333';ctx.fillRect(px+offset+10,py+offset+10,buildingSize-20,buildingSize-20);
+ctx.fillStyle='#ffeb3b';
+for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(Math.random()>.5)ctx.fillRect(px+offset+25+i*25,py+offset+25+j*25,12,12);
+}else{
+ctx.fillStyle='#222';ctx.fillRect(px,py,tileSize,tileSize);
+ctx.strokeStyle='#ffaa00';ctx.lineWidth=4;ctx.setLineDash([20,20]);
+ctx.beginPath();
+if(x+1<map[y].length&&map[y][x+1]===0){ctx.moveTo(px+tileSize/2,py+tileSize/2);ctx.lineTo(px+tileSize,py+tileSize/2)}
+if(y+1<map.length&&map[y+1][x]===0){ctx.moveTo(px+tileSize/2,py+tileSize/2);ctx.lineTo(px+tileSize/2,py+tileSize)}
+ctx.stroke();ctx.setLineDash([]);
+}
+}
+for(let ped of pedestrians){
+ctx.beginPath();ctx.arc(ped.x,ped.y,ped.r,0,Math.PI*2);
+ctx.fillStyle=ped.color;ctx.fill();
+ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.stroke();
+}
+for(let car of aiCars){
+ctx.save();ctx.translate(car.x,car.y);ctx.rotate(DIRS[car.dir].angle);
+ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(-car.w/2+3,-car.h/3+3,car.w,car.h/1.5);
+ctx.fillStyle=car.color;ctx.fillRect(-car.w/2,-car.h/3,car.w,car.h/1.5);
+ctx.fillStyle='#111';ctx.fillRect(car.w/6,-car.h/4,car.w/3,car.h/2);
+ctx.restore();
+}
+ctx.save();ctx.translate(player.x,player.y);ctx.rotate(player.angle);
+ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(-player.size/2+3,-player.size/3+3,player.size,player.size/1.5);
+ctx.fillStyle=player.color;ctx.fillRect(-player.size/2,-player.size/3,player.size,player.size/1.5);
+ctx.fillStyle='#111';ctx.fillRect(player.size/6,-player.size/4,player.size/3,player.size/2);
+ctx.restore();
+ctx.restore();
+}
 
-            if (cell.side === 'bottom') {
-                px = cell.x * tileSize + tileSize/2;
-                py = (cell.y + 1) * tileSize - offset;
-                dir = Math.random() < 0.5 ? 2 : 0; // Влево или вправо
-            } else if (cell.side === 'top') {
-                px = cell.x * tileSize + tileSize/2;
-                py = cell.y * tileSize + offset;
-                dir = Math.random() < 0.5 ? 2 : 0; 
-            } else if (cell.side === 'right') {
-                px = (cell.x + 1) * tileSize - offset;
-                py = cell.y * tileSize + tileSize/2;
-                dir = Math.random() < 0.5 ? 1 : 3; // Вверх или вниз
-            } else {
-                px = cell.x * tileSize + offset;
-                py = cell.y * tileSize + tileSize/2;
-                dir = Math.random() < 0.5 ? 1 : 3; 
-            }
+function gameLoop(){update();draw();animationId=requestAnimationFrame(gameLoop)}
 
-            pedestrians.push({
-                x: px, y: py,
-                r: 8, 
-                dir: dir,
-                speed: 1.2,
-                color: PEDESTRIAN_COLORS[Math.floor(Math.random() * PEDESTRIAN_COLORS.length)]
-            });
-        }
+document.getElementById('startBtn').addEventListener('click',()=>{
+document.getElementById('menu').style.display='none';
+document.getElementById('ui').style.display='block';
+document.getElementById('backToMenuBtn').style.display='block';
+joyBase.style.display='block';
+resize();initGame();
+if(animationId)cancelAnimationFrame(animationId);
+gameLoop();
+});
 
-        function spawnAiCar(startGridX, startGridY, dirIndex, color) {
-            let x = startGridX * tileSize + tileSize/2;
-            let y = startGridY * tileSize + tileSize/2;
-            
-            if (dirIndex === 0) y += LANE_OFFSET;
-            if (dirIndex === 2) y -= LANE_OFFSET;
-            if (dirIndex === 1) x -= LANE_OFFSET;
-            if (dirIndex === 3) x += LANE_OFFSET;
-
-            aiCars.push({
-                x: x, y: y,
-                w: 40, h: 50,
-                dir: dirIndex, 
-                speed: 3,
-                color: color
-            });
-        }
-
-        let gameActive = false;
-        let animationId = null;
-
-        function initGame() {
-            aiCars.length = 0;
-            pedestrians.length = 0;
-            spawnAiCar(3, 2, 0, '#e94560');
-            spawnAiCar(5, 2, 2, '#4dabf7');
-            spawnAiCar(3, 1, 1, '#51cf66');
-            spawnAiCar(3, 5, 3, '#9d4edd');
-            spawnAiCar(1, 6, 0, '#fca311');
-            
-            for (let i = 0; i < 10; i++) {
-                spawnPedestrian();
-            }
-            
-            player.x = 3 * tileSize + tileSize/2;
-            player.y = 2 * tileSize + tileSize/2;
-            player.angle = 0;
-            gameActive = true;
-        }
-
-        const camera = { x: 0, y: 0 };
-        const keys = {};
-        window.addEventListener('keydown', e => keys[e.key] = true);
-        window.addEventListener('keyup', e => keys[e.key] = false);
-
-        const joyBase = document.getElementById('joystick-base');
-        const joyStick = document.getElementById('joystick-stick');
-        let joyActive = false;
-        let joyStart = {x:0, y:0};
-        let joyDir = {x:0, y:0};
-
-        if ('ontouchstart' in window) {
-            joyBase.style.display = 'block';
-            const baseRect = joyBase.getBoundingClientRect();
-            const centerX = baseRect.left + baseRect.width / 2;
-            const centerY = baseRect.top + baseRect.height / 2;
-
-            canvas.addEventListener('touchstart', e => {
-                if (!gameActive) return;
-                const touch = e.touches[0];
-                if (touch.clientX < W/2 && touch.clientY > H/2) {
-                    joyActive = true;
-                    joyStart = { x: centerX, y: centerY };
-                }
-            });
-            canvas.addEventListener('touchmove', e => {
-                if (!joyActive) return;
-                const touch = e.touches[0];
-                let dx = touch.clientX - joyStart.x;
-                let dy = touch.clientY - joyStart.y;
-                let dist = Math.hypot(dx, dy);
-                const maxDist = 35; 
-                if (dist > maxDist) { dx = dx/dist*maxDist; dy = dy/dist*maxDist; }
-                joyStick.style.transform = `translate(${dx}px, ${dy}px)`;
-                joyDir = { x: dx/maxDist, y: dy/maxDist };
-            });
-            canvas.addEventListener('touchend', () => {
-                joyActive = false;
-                joyStick.style.transform = 'translate(0px, 0px)';
-                joyDir = { x:0, y:0 };
-            });
-        }
-
-        function checkWallCollision(newX, newY, sizeW, sizeH) {
-            const halfW = sizeW / 2;
-            const halfH = sizeH / 2;
-            const corners = [
-                {x: newX - halfW, y: newY - halfH},
-                {x: newX + halfW, y: newY - halfH},
-                {x: newX - halfW, y: newY + halfH},
-                {x: newX + halfW, y: newY + halfH}
-            ];
-            for (let c of corners) {
-                const gridX = Math.floor(c.x / tileSize);
-                const gridY = Math.floor(c.y / tileSize);
-                if (gridY >= 0 && gridY < map.length && gridX >= 0 && gridX < map[0].length) {
-                    if (map[gridY][gridX] === 1) {
-                        let bLeft = gridX * tileSize + SIDEWALK_WIDTH;
-                        let bRight = (gridX + 1) * tileSize - SIDEWALK_WIDTH;
-                        let bTop = gridY * tileSize + SIDEWALK_WIDTH;
-                        let bBottom = (gridY + 1) * tileSize - SIDEWALK_WIDTH;
-                        
-                        if (c.x > bLeft && c.x < bRight && c.y > bTop && c.y < bBottom) {
-                            return true;
-                        }
-                    }
-                } else { return true; }
-            }
-            return false;
-        }
-
-        function update() {
-            if (!gameActive) return;
-
-            // --- ИГРОК ---
-            let moveX = 0;
-            let moveY = 0;
-            if (keys['w'] || keys['ArrowUp'] || keys['ц']) moveY -= 1;
-            if (keys['s'] || keys['ArrowDown'] || keys['ы']) moveY += 1;
-            if (keys['a'] || keys['ArrowLeft'] || keys['ф']) moveX -= 1;
-            if (keys['d'] || keys['ArrowRight'] || keys['в']) moveX += 1;
-            
-            if (Math.abs(joyDir.x) > 0.2) moveX = joyDir.x;
-            if (Math.abs(joyDir.y) > 0.2) moveY = joyDir.y;
-
-            if (moveX !== 0 || moveY !== 0) {
-                const len = Math.hypot(moveX, moveY);
-                moveX = (moveX / len) * player.speed;
-                moveY = (moveY / len) * player.speed;
-
-                let targetAngle = Math.atan2(moveY, moveX);
-                let diff = targetAngle - player.angle;
-                while (diff < -Math.PI) diff += Math.PI * 2;
-                while (diff > Math.PI) diff -= Math.PI * 2;
-                player.angle += diff * 0.2;
-
-                const newX = player.x + moveX;
-                const newY = player.y + moveY;
-
-                if (!checkWallCollision(newX, player.y, player.size, player.size/1.5)) player.x = newX;
-                if (!checkWallCollision(player.x, newY, player.size, player.size/1.5)) player.y = newY;
-            }
-
-            // --- ПЕШЕХОДЫ (ИСПРАВЛЕНО) ---
-            for (let ped of pedestrians) {
-                let nextX = ped.x + DIRS[ped.dir].x * ped.speed;
-                let nextY = ped.y + DIRS[ped.dir].y * ped.speed;
-
-                // Проверяем, не заходит ли пешеход в здание
-                let gridX = Math.floor(nextX / tileSize);
-                let gridY = Math.floor(nextY / tileSize);
-                let hitBuilding = false;
-
-                if (gridY >= 0 && gridY < map.length && gridX >= 0 && gridX < map[0].length) {
-                    if (map[gridY][gridX] === 1) {
-                        let bLeft = gridX * tileSize + SIDEWALK_WIDTH;
-                        let bRight = (gridX + 1) * tileSize - SIDEWALK_WIDTH;
-                        let bTop = gridY * tileSize + SIDEWALK_WIDTH;
-                        let bBottom = (gridY + 1) * tileSize - SIDEWALK_WIDTH;
-                        
-                        if (nextX > bLeft && nextX < bRight && nextY > bTop && nextY < bBottom) {
-                            hitBuilding = true;
-                        }
-                    }
-                } else {
-                    hitBuilding = true;
-                }
-
-                if (hitBuilding) {
-                    // Если врезались в здание или край — разворачиваемся на 180 градусов
-                    ped.dir = (ped.dir + 2) % 4;
-                    // Делаем шаг назад, чтобы выйти из стены
-                    ped.x += DIRS[ped.dir].x * ped.speed;
-                    ped.y += DIRS[ped.dir].y * ped.speed;
-                } else {
-                    // Двигаемся
-                    ped.x = nextX;
-                    ped.y = nextY;
-                }
-
-                // Зацикливание
-                if (ped.x < -100) ped.x = 8 * tileSize + 50;
-                if (ped.x > 8 * tileSize + 100) ped.x = -50;
-                if (ped.y < -100) ped.y = 8 * tileSize + 50;
-                if (ped.y > 8 * tileSize + 100) ped.y = -50;
-            }
-
-            // --- ТРАФИК ---
-            for (let car of aiCars) {
-                let gridX = Math.floor(car.x / tileSize);
-                let gridY = Math.floor(car.y / tileSize);
-
-                let nextGridX = gridX + DIRS[car.dir].x;
-                let nextGridY = gridY + DIRS[car.dir].y;
-
-                if (nextGridX < 0 || nextGridX >= map[0].length || nextGridY < 0 || nextGridY >= map.length || map[nextGridY][nextGridX] === 1) {
-                    let possibleDirs = [];
-                    if (gridY + 1 < map.length && map[gridY + 1][gridX] === 0) possibleDirs.push(1);
-                    if (gridY - 1 >= 0 && map[gridY - 1][gridX] === 0) possibleDirs.push(3);
-                    if (gridX + 1 < map[0].length && map[gridY][gridX + 1] === 0) possibleDirs.push(0);
-                    if (gridX - 1 >= 0 && map[gridY][gridX - 1] === 0) possibleDirs.push(2);
-
-                    let oppositeDir = (car.dir + 2) % 4;
-                    possibleDirs = possibleDirs.filter(d => d !== oppositeDir);
-
-                    if (possibleDirs.length > 0) {
-                        car.dir = possibleDirs[Math.floor(Math.random() * possibleDirs.length)];
-                    } else {
-                        car.dir = oppositeDir;
-                    }
-                }
-
-                car.x += DIRS[car.dir].x * car.speed;
-                car.y += DIRS[car.dir].y * car.speed;
-
-                if (car.dir === 0 || car.dir === 2) {
-                    let targetY = (gridY * tileSize + tileSize/2) + (car.dir === 0 ? LANE_OFFSET : -LANE_OFFSET);
-                    car.y += (targetY - car.y) * 0.1;
-                } else {
-                    let targetX = (gridX * tileSize + tileSize/2) + (car.dir === 1 ? -LANE_OFFSET : LANE_OFFSET);
-                    car.x += (targetX - car.x) * 0.1;
-                }
-
-                if (car.x < -200) car.x = 8 * tileSize + 100;
-                if (car.x > 8 * tileSize + 200) car.x = -100;
-                if (car.y < -200) car.y = 8 * tileSize + 100;
-                if (car.y > 8 * tileSize + 200) car.y = -100;
-            }
-
-            camera.x = player.x - W / 2;
-            camera.y = player.y - H / 2;
-        }
-
-        function draw() {
-            ctx.clearRect(0, 0, W, H);
-            ctx.fillStyle = '#1a1a1a'; 
-            ctx.fillRect(0, 0, W, H);
-
-            if (!gameActive) return;
-
-            ctx.save();
-            ctx.translate(-camera.x, -camera.y);
-
-            for (let y = 0; y < map.length; y++) {
-                for (let x = 0; x < map[y].length; x++) {
-                    let px = x * tileSize;
-                    let py = y * tileSize;
-
-                    if (map[y][x] === 1) {
-                        ctx.fillStyle = '#666'; 
-                        ctx.fillRect(px, py, tileSize, tileSize);
-
-                        let buildingSize = tileSize - (SIDEWALK_WIDTH * 2); 
-                        let offset = SIDEWALK_WIDTH;
-
-                        ctx.fillStyle = '#444';
-                        ctx.fillRect(px + offset, py + offset, buildingSize, buildingSize);
-                        
-                        ctx.fillStyle = '#333';
-                        ctx.fillRect(px + offset + 10, py + offset + 10, buildingSize - 20, buildingSize - 20);
-                        
-                        ctx.fillStyle = '#ffeb3b';
-                        for(let i=0; i<3; i++){
-                            for(let j=0; j<3; j++){
-                                if(Math.random() > 0.5) {
-                                    ctx.fillRect(px + offset + 25 + i*25, py + offset + 25 + j*25, 12, 12);
-                                }
-                            }
-                        }
-                    } else {
-                        ctx.fillStyle = '#222';
-                        ctx.fillRect(px, py, tileSize, tileSize);
-                        
-                        ctx.strokeStyle = '#ffaa00';
-                        ctx.lineWidth = 4;
-                        ctx.setLineDash([20, 20]);
-                        ctx.beginPath();
-                        if(x+1 < map[y].length && map[y][x+1] === 0) {
-                            ctx.moveTo(px + tileSize/2, py + tileSize/2);
-                            ctx.lineTo(px + tileSize, py + tileSize/2);
-                        }
-                        if(y+1 < map.length && map[y+1][x] === 0) {
-                            ctx.moveTo(px + tileSize/2, py + tileSize/2);
-                            ctx.lineTo(px + tileSize/2, py + tileSize);
-                        }
-                        ctx.stroke();
-                        ctx.setLineDash([]);
-                    }
-                }
-            }
-
-            // Пешеходы
-            for (let ped of pedestrians) {
-                ctx.beginPath();
-                ctx.arc(ped.x, ped.y, ped.r, 0, Math.PI * 2);
-                ctx.fillStyle = ped.color;
-                ctx.fill();
-                ctx.strokeStyle = '#000';
-                ctx.lineWidth = 1;
-                ctx.stroke();
-            }
-
-            // Машины
-            for (let car of aiCars) {
-                ctx.save();
-                ctx.translate(car.x, car.y);
-                ctx.rotate(DIRS[car.dir].angle);
-                ctx.fillStyle = 'rgba(0,0,0,0.5)';
-                ctx.fillRect(-car.w/2 + 3, -car.h/3 + 3, car.w, car.h/1.5);
-                ctx.fillStyle = car.color;
-                ctx.fillRect(-car.w/2, -car.h/3, car.w, car.h/1.5);
-                ctx.fillStyle = '#111';
-                ctx.fillRect(car.w/6, -car.h/4, car.w/3, car.h/2);
-                ctx.restore();
-            }
-
-            // Игрок
-            ctx.save();
-            ctx.translate(player.x, player.y);
-            ctx.rotate(player.angle);
-            ctx.fillStyle = 'rgba(0,0,0,0.5)';
-            ctx.fillRect(-player.size/2 + 3, -player.size/3 + 3, player.size, player.size/1.5);
-            ctx.fillStyle = player.color;
-            ctx.fillRect(-player.size/2, -player.size/3, player.size, player.size/1.5);
-            ctx.fillStyle = '#111';
-            ctx.fillRect(player.size/6, -player.size/4, player.size/3, player.size/2);
-            ctx.restore();
-
-            ctx.restore();
-        }
-
-        function gameLoop() {
-            update();
-            draw();
-            animationId = requestAnimationFrame(gameLoop);
-        }
-
-        document.getElementById('startBtn').addEventListener('click', () => {
-            document.getElementById('menu').style.display = 'none';
-            document.getElementById('ui').style.display = 'block';
-            document.getElementById('backToMenuBtn').style.display = 'block';
-            joyBase.style.display = 'block'; 
-            resize();
-            initGame();
-            
-            if (animationId) cancelAnimationFrame(animationId);
-            gameLoop();
-        });
-
-        document.getElementById('backToMenuBtn').addEventListener('click', () => {
-            gameActive = false;
-            document.getElementById('menu').style.display = 'flex';
-            document.getElementById('ui').style.display = 'none';
-            document.getElementById('backToMenuBtn').style.display = 'none';
-            joyBase.style.display = 'none'; 
-            if (animationId) cancelAnimationFrame(animationId);
-            animationId = null;
-        });
-
-        resize();
-    </script>
+document.getElementById('backToMenuBtn').addEventListener('click',()=>{
+gameActive=false;
+document.getElementById('menu').style.display='flex';
+document.getElementById('ui').style.display='none';
+document.getElementById('backToMenuBtn').style.display='none';
+joyBase.style.display='none';
+if(animationId)cancelAnimationFrame(animationId);
+animationId=null;
+});
+resize();
+</script>
 </body>
 </html>
