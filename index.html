@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>Rebate - Alpha 0.25</title>
+<title>Rebate - Alpha 0.32 (Police Fix)</title>
 <style>
-*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',sans-serif}
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Arial,sans-serif}
 body{overflow:hidden;background:#111;touch-action:none}
 canvas{display:block}
 #menu{position:fixed;top:0;left:0;width:100%;height:100%;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;color:#fff}
@@ -15,6 +15,9 @@ canvas{display:block}
 .btn-settings{background:#333;color:#888;cursor:not-allowed}
 #ui{position:absolute;top:10px;left:10px;color:#fff;font-size:14px;z-index:10;pointer-events:none;background:rgba(0,0,0,.5);padding:5px;border-radius:5px;display:none}
 #backToMenuBtn{position:absolute;top:15px;right:15px;padding:10px 15px;background:rgba(255,255,255,.1);border:2px solid #fff;color:#fff;border-radius:10px;font-weight:bold;cursor:pointer;z-index:50;display:none}
+#exitBtn{position:absolute;bottom:130px;right:30px;width:80px;height:80px;border-radius:50%;background:rgba(255,255,255,.15);border:3px solid #fff;color:#fff;font-weight:bold;display:none;align-items:center;justify-content:center;z-index:22;cursor:pointer;font-size:14px}
+#stars{position:absolute;top:15px;right:150px;display:none;z-index:60;font-size:26px;letter-spacing:2px;color:rgba(255,255,255,.2);text-shadow:0 0 5px #000}
+#stars span.active{color:#ffd700;text-shadow:0 0 10px #ffd700}
 #joystick-base{position:absolute;bottom:30px;left:30px;width:120px;height:120px;background:rgba(255,255,255,.1);border:2px solid rgba(255,255,255,.3);border-radius:50%;z-index:20;display:none}
 #joystick-stick{position:absolute;top:35px;left:35px;width:50px;height:50px;background:rgba(255,255,255,.5);border-radius:50%;z-index:21;pointer-events:none}
 </style>
@@ -25,279 +28,469 @@ canvas{display:block}
 <button class="menu-btn btn-play" id="startBtn">▶ ИГРАТЬ</button>
 <button class="menu-btn btn-settings" disabled>⚙ НАСТРОЙКИ</button>
 </div>
-<div id="ui">Rebate Alpha 0.25<br>WASD / Джойстик</div>
+<div id="ui">Rebate Alpha 0.32<br>WASD / Джойстик • E — выйти/сесть</div>
 <button id="backToMenuBtn">🏠 МЕНЮ</button>
+<div id="stars">
+<span id="s1">★</span><span id="s2">★</span><span id="s3">★</span><span id="s4">★</span><span id="s5">★</span>
+</div>
 <div id="joystick-base"><div id="joystick-stick"></div></div>
+<button id="exitBtn">🚶 ВЫЙТИ</button>
 <canvas id="gameCanvas"></canvas>
 <script>
 const canvas=document.getElementById('gameCanvas'),ctx=canvas.getContext('2d');
 let W,H;
 const tileSize=150,LANE_OFFSET=35,SIDEWALK_WIDTH=25;
+const ZOOM=0.65;
+const MAP_SIZE=15;
+const map=[];
+
 function resize(){W=canvas.width=window.innerWidth;H=canvas.height=window.innerHeight}
 window.addEventListener('resize',resize);resize();
-const map=[
-[1,1,1,0,1,1,1],
-[1,1,1,0,1,1,1],
-[0,0,0,0,0,0,0],
-[1,1,1,0,1,1,1],
-[1,1,1,0,1,1,1],
-[1,1,1,0,1,1,1],
-[0,0,0,0,0,0,0],
-[1,1,1,0,1,1,1]
-];
-const player={x:3*tileSize+tileSize/2,y:2*tileSize+tileSize/2,size:40,speed:5,angle:0,color:'#ffd700'};
-const aiCars=[],pedestrians=[];
+
+function generateMap(){
+  map.length=0;
+  for(let y=0;y<MAP_SIZE;y++){
+    let row=[];
+    for(let x=0;x<MAP_SIZE;x++){
+      let isRoad=(x%3===1)||(y%3===1);
+      row.push(isRoad?0:1);
+    }
+    map.push(row);
+  }
+  for(let y=0;y<MAP_SIZE;y++)for(let x=0;x<MAP_SIZE;x++){
+    if((x===0||y===0||x===MAP_SIZE-1||y===MAP_SIZE-1)&&Math.random()<0.3)map[y][x]=0;
+  }
+}
+generateMap();
+
+const player={x:1*tileSize+tileSize/2,y:1*tileSize+tileSize/2,size:40,speed:5,angle:0,color:'#ffd700',inCar:true};
+const aiCars=[],pedestrians=[],policeCars=[];
 const DIRS=[{x:1,y:0,angle:0},{x:0,y:1,angle:Math.PI/2},{x:-1,y:0,angle:Math.PI},{x:0,y:-1,angle:-Math.PI/2}];
 const PEDESTRIAN_COLORS=['#ff9999','#99ff99','#9999ff','#ffff99','#ff99ff','#99ffff'];
 
+let wantedLevel=0,wantedTimer=0,policeSpawnTimer=0;
+
 function spawnPedestrian(){
-let validCells=[];
-for(let y=0;y<map.length;y++)for(let x=0;x<map[y].length;x++)if(map[y][x]===1){
-if(y+1<map.length&&map[y+1][x]===0)validCells.push({x,y,side:'bottom'});
-if(y-1>=0&&map[y-1][x]===0)validCells.push({x,y,side:'top'});
-if(x+1<map[0].length&&map[y][x+1]===0)validCells.push({x,y,side:'right'});
-if(x-1>=0&&map[y][x-1]===0)validCells.push({x,y,side:'left'});
-}
-if(!validCells.length)return;
-let cell=validCells[Math.floor(Math.random()*validCells.length)],px,py,dir,offset=SIDEWALK_WIDTH/2;
-if(cell.side==='bottom'){px=cell.x*tileSize+tileSize/2;py=(cell.y+1)*tileSize-offset;dir=Math.random()<.5?2:0}
-else if(cell.side==='top'){px=cell.x*tileSize+tileSize/2;py=cell.y*tileSize+offset;dir=Math.random()<.5?2:0}
-else if(cell.side==='right'){px=(cell.x+1)*tileSize-offset;py=cell.y*tileSize+tileSize/2;dir=Math.random()<.5?1:3}
-else{px=cell.x*tileSize+offset;py=cell.y*tileSize+tileSize/2;dir=Math.random()<.5?1:3}
-pedestrians.push({x:px,y:py,r:8,dir,speed:1.2,color:PEDESTRIAN_COLORS[Math.floor(Math.random()*PEDESTRIAN_COLORS.length)],dead:false});
+  let validCells=[];
+  for(let y=0;y<map.length;y++)for(let x=0;x<map[y].length;x++)if(map[y][x]===1){
+    if(y+1<map.length&&map[y+1][x]===0)validCells.push({x,y,side:'bottom'});
+    if(y-1>=0&&map[y-1][x]===0)validCells.push({x,y,side:'top'});
+    if(x+1<map[0].length&&map[y][x+1]===0)validCells.push({x,y,side:'right'});
+    if(x-1>=0&&map[y][x-1]===0)validCells.push({x,y,side:'left'});
+  }
+  if(!validCells.length)return;
+  let cell=validCells[Math.floor(Math.random()*validCells.length)],px,py,dir,offset=SIDEWALK_WIDTH/2;
+  if(cell.side==='bottom'){px=cell.x*tileSize+tileSize/2;py=(cell.y+1)*tileSize-offset;dir=Math.random()<.5?2:0}
+  else if(cell.side==='top'){px=cell.x*tileSize+tileSize/2;py=cell.y*tileSize+offset;dir=Math.random()<.5?2:0}
+  else if(cell.side==='right'){px=(cell.x+1)*tileSize-offset;py=cell.y*tileSize+tileSize/2;dir=Math.random()<.5?1:3}
+  else{px=cell.x*tileSize+offset;py=cell.y*tileSize+tileSize/2;dir=Math.random()<.5?1:3}
+  pedestrians.push({x:px,y:py,r:8,dir,speed:1.2,color:PEDESTRIAN_COLORS[Math.floor(Math.random()*PEDESTRIAN_COLORS.length)],dead:false});
 }
 
 function spawnAiCar(gx,gy,dirIndex,color){
-let x=gx*tileSize+tileSize/2,y=gy*tileSize+tileSize/2;
-if(dirIndex===0)y+=LANE_OFFSET;
-if(dirIndex===2)y-=LANE_OFFSET;
-if(dirIndex===1)x-=LANE_OFFSET;
-if(dirIndex===3)x+=LANE_OFFSET;
-aiCars.push({x,y,w:40,h:50,dir:dirIndex,speed:3,color});
+  let x=gx*tileSize+tileSize/2,y=gy*tileSize+tileSize/2;
+  if(dirIndex===0)y+=LANE_OFFSET;
+  if(dirIndex===2)y-=LANE_OFFSET;
+  if(dirIndex===1)x-=LANE_OFFSET;
+  if(dirIndex===3)x+=LANE_OFFSET;
+  aiCars.push({x,y,w:40,h:50,dir:dirIndex,speed:3,baseSpeed:3,color});
+}
+
+function spawnPoliceCar(){
+  let roadCells=[];
+  for(let y=0;y<MAP_SIZE;y++)for(let x=0;x<MAP_SIZE;x++)if(map[y][x]===0)roadCells.push({x,y});
+  if(!roadCells.length)return;
+  let cell=roadCells[Math.floor(Math.random()*roadCells.length)];
+  let d=Math.floor(Math.random()*4);
+  let x=cell.x*tileSize+tileSize/2,y=cell.y*tileSize+tileSize/2;
+  if(d===0)y+=LANE_OFFSET;if(d===2)y-=LANE_OFFSET;if(d===1)x-=LANE_OFFSET;if(d===3)x+=LANE_OFFSET;
+  policeCars.push({x,y,w:40,h:50,dir:d,speed:4,baseSpeed:4,color:'#1e3a8a',siren:0});
 }
 
 let gameActive=false,animationId=null;
+
 function initGame(){
-aiCars.length=0;pedestrians.length=0;
-spawnAiCar(3,2,0,'#e94560');
-spawnAiCar(5,2,2,'#4dabf7');
-spawnAiCar(3,1,1,'#51cf66');
-spawnAiCar(3,5,3,'#9d4edd');
-spawnAiCar(1,6,0,'#fca311');
-for(let i=0;i<10;i++)spawnPedestrian();
-player.x=3*tileSize+tileSize/2;player.y=2*tileSize+tileSize/2;player.angle=0;
-gameActive=true;
+  aiCars.length=0;pedestrians.length=0;policeCars.length=0;
+  wantedLevel=0;wantedTimer=0;policeSpawnTimer=0;
+  let roadCells=[];
+  for(let y=0;y<MAP_SIZE;y++)for(let x=0;x<MAP_SIZE;x++)if(map[y][x]===0)roadCells.push({x,y});
+  const carColors=['#e94560','#4dabf7','#51cf66','#9d4edd','#fca311'];
+  for(let i=0;i<20;i++){
+    let cell=roadCells[Math.floor(Math.random()*roadCells.length)];
+    let d=Math.floor(Math.random()*4);
+    spawnAiCar(cell.x,cell.y,d,carColors[i%carColors.length]);
+  }
+  for(let i=0;i<30;i++)spawnPedestrian();
+  player.x=1*tileSize+tileSize/2;
+  player.y=1*tileSize+tileSize/2;
+  player.angle=0;
+  player.inCar=true;
+  player.size=40;
+  gameActive=true;
+  updateStarsUI();
 }
 
-const camera={x:0,y:0},keys={};
+function updateStarsUI(){
+  for(let i=1;i<=5;i++)document.getElementById('s'+i).className=i<=wantedLevel?'active':'';
+}
+
+function addWanted(amount){
+  wantedLevel=Math.min(5,wantedLevel+amount);
+  wantedTimer=600;
+  updateStarsUI();
+}
+
+const keys={};
+const camera={x:0,y:0};
 window.addEventListener('keydown',e=>keys[e.key]=true);
 window.addEventListener('keyup',e=>keys[e.key]=false);
+window.addEventListener('keydown',e=>{if(e.key==='e'||e.key==='E'||e.key==='у'||e.key==='У')toggleCar()});
+
 const joyBase=document.getElementById('joystick-base'),joyStick=document.getElementById('joystick-stick');
 let joyActive=false,joyStart={x:0,y:0},joyDir={x:0,y:0};
 if('ontouchstart' in window){
-joyBase.style.display='block';
-const baseRect=joyBase.getBoundingClientRect(),centerX=baseRect.left+baseRect.width/2,centerY=baseRect.top+baseRect.height/2;
-canvas.addEventListener('touchstart',e=>{
-if(!gameActive)return;
-const touch=e.touches[0];
-if(touch.clientX<W/2&&touch.clientY>H/2){joyActive=true;joyStart={x:centerX,y:centerY}}
-});
-canvas.addEventListener('touchmove',e=>{
-if(!joyActive)return;
-const touch=e.touches[0];
-let dx=touch.clientX-joyStart.x,dy=touch.clientY-joyStart.y,dist=Math.hypot(dx,dy),maxDist=35;
-if(dist>maxDist){dx=dx/dist*maxDist;dy=dy/dist*maxDist}
-joyStick.style.transform=`translate(${dx}px, ${dy}px)`;
-joyDir={x:dx/maxDist,y:dy/maxDist};
-});
-canvas.addEventListener('touchend',()=>{joyActive=false;joyStick.style.transform='translate(0px, 0px)';joyDir={x:0,y:0}});
+  joyBase.style.display='block';
+  const baseRect=joyBase.getBoundingClientRect(),centerX=baseRect.left+baseRect.width/2,centerY=baseRect.top+baseRect.height/2;
+  canvas.addEventListener('touchstart',e=>{
+    if(!gameActive)return;
+    const touch=e.touches[0];
+    if(touch.clientX<W/2&&touch.clientY>H/2){joyActive=true;joyStart={x:centerX,y:centerY}}
+  });
+  canvas.addEventListener('touchmove',e=>{
+    if(!joyActive)return;
+    const touch=e.touches[0];
+    let dx=touch.clientX-joyStart.x,dy=touch.clientY-joyStart.y,dist=Math.hypot(dx,dy),maxDist=35;
+    if(dist>maxDist){dx=dx/dist*maxDist;dy=dy/dist*maxDist}
+    joyStick.style.transform=`translate(${dx}px, ${dy}px)`;
+    joyDir={x:dx/maxDist,y:dy/maxDist};
+  });
+  canvas.addEventListener('touchend',()=>{joyActive=false;joyStick.style.transform='translate(0px, 0px)';joyDir={x:0,y:0}});
 }
 
+function toggleCar(){
+  if(!gameActive)return;
+  if(player.inCar){
+    player.inCar=false;player.size=22;player.speed=3;
+  }else{
+    let nearest=null,minDist=100;
+    for(let car of aiCars){const d=Math.hypot(car.x-player.x,car.y-player.y);if(d<minDist){minDist=d;nearest=car}}
+    for(let car of policeCars){const d=Math.hypot(car.x-player.x,car.y-player.y);if(d<minDist){minDist=d;nearest=car}}
+    if(nearest){
+      player.inCar=true;player.size=40;player.speed=5;
+      player.x=nearest.x;player.y=nearest.y;
+      const idx=aiCars.indexOf(nearest);if(idx>-1)aiCars.splice(idx,1);
+      const idx2=policeCars.indexOf(nearest);if(idx2>-1)policeCars.splice(idx2,1);
+      player.color=nearest.color;
+    }
+  }
+}
+document.getElementById('exitBtn').addEventListener('click',toggleCar);
+
 function checkWallCollision(newX,newY,sizeW,sizeH){
-const halfW=sizeW/2,halfH=sizeH/2;
-const corners=[{x:newX-halfW,y:newY-halfH},{x:newX+halfW,y:newY-halfH},{x:newX-halfW,y:newY+halfH},{x:newX+halfW,y:newY+halfH}];
-for(let c of corners){
-const gridX=Math.floor(c.x/tileSize),gridY=Math.floor(c.y/tileSize);
-if(gridY>=0&&gridY<map.length&&gridX>=0&&gridX<map[0].length){
-if(map[gridY][gridX]===1){
-let bLeft=gridX*tileSize+SIDEWALK_WIDTH,bRight=(gridX+1)*tileSize-SIDEWALK_WIDTH,bTop=gridY*tileSize+SIDEWALK_WIDTH,bBottom=(gridY+1)*tileSize-SIDEWALK_WIDTH;
-if(c.x>bLeft&&c.x<bRight&&c.y>bTop&&c.y<bBottom)return true;
-}
-}else return true;
-}
-return false;
+  const halfW=sizeW/2,halfH=sizeH/2;
+  const corners=[{x:newX-halfW,y:newY-halfH},{x:newX+halfW,y:newY-halfH},{x:newX-halfW,y:newY+halfH},{x:newX+halfW,y:newY+halfH}];
+  for(let c of corners){
+    const gridX=Math.floor(c.x/tileSize),gridY=Math.floor(c.y/tileSize);
+    if(gridY>=0&&gridY<map.length&&gridX>=0&&gridX<map[0].length){
+      if(map[gridY][gridX]===1){
+        let bLeft=gridX*tileSize+SIDEWALK_WIDTH,bRight=(gridX+1)*tileSize-SIDEWALK_WIDTH,bTop=gridY*tileSize+SIDEWALK_WIDTH,bBottom=(gridY+1)*tileSize-SIDEWALK_WIDTH;
+        if(c.x>bLeft&&c.x<bRight&&c.y>bTop&&c.y<bBottom)return true;
+      }
+    }else return true;
+  }
+  return false;
 }
 
 function update(){
-if(!gameActive)return;
-let moveX=0,moveY=0;
-if(keys['w']||keys['ArrowUp']||keys['ц'])moveY-=1;
-if(keys['s']||keys['ArrowDown']||keys['ы'])moveY+=1;
-if(keys['a']||keys['ArrowLeft']||keys['ф'])moveX-=1;
-if(keys['d']||keys['ArrowRight']||keys['в'])moveX+=1;
-if(Math.abs(joyDir.x)>0.2)moveX=joyDir.x;
-if(Math.abs(joyDir.y)>0.2)moveY=joyDir.y;
-if(moveX!==0||moveY!==0){
-const len=Math.hypot(moveX,moveY);
-moveX=(moveX/len)*player.speed;moveY=(moveY/len)*player.speed;
-let targetAngle=Math.atan2(moveY,moveX),diff=targetAngle-player.angle;
-while(diff<-Math.PI)diff+=Math.PI*2;
-while(diff>Math.PI)diff-=Math.PI*2;
-player.angle+=diff*0.2;
-const newX=player.x+moveX,newY=player.y+moveY;
-if(!checkWallCollision(newX,player.y,player.size,player.size/1.5))player.x=newX;
-if(!checkWallCollision(player.x,newY,player.size,player.size/1.5))player.y=newY;
+  if(!gameActive)return;
+  let moveX=0,moveY=0;
+  if(keys['w']||keys['ArrowUp']||keys['ц'])moveY-=1;
+  if(keys['s']||keys['ArrowDown']||keys['ы'])moveY+=1;
+  if(keys['a']||keys['ArrowLeft']||keys['ф'])moveX-=1;
+  if(keys['d']||keys['ArrowRight']||keys['в'])moveX+=1;
+  if(Math.abs(joyDir.x)>0.2)moveX=joyDir.x;
+  if(Math.abs(joyDir.y)>0.2)moveY=joyDir.y;
+
+  if(moveX!==0||moveY!==0){
+    const len=Math.hypot(moveX,moveY);
+    moveX=(moveX/len)*player.speed;moveY=(moveY/len)*player.speed;
+    let targetAngle=Math.atan2(moveY,moveX),diff=targetAngle-player.angle;
+    while(diff<-Math.PI)diff+=Math.PI*2;
+    while(diff>Math.PI)diff-=Math.PI*2;
+    player.angle+=diff*0.2;
+    const newX=player.x+moveX,newY=player.y+moveY;
+    if(!checkWallCollision(newX,player.y,player.size,player.size/1.5))player.x=newX;
+    if(!checkWallCollision(player.x,newY,player.size,player.size/1.5))player.y=newY;
+  }
+
+  for(let ped of pedestrians){
+    if(ped.dead)continue;
+    let nextX=ped.x+DIRS[ped.dir].x*ped.speed,nextY=ped.y+DIRS[ped.dir].y*ped.speed;
+    let gridX=Math.floor(nextX/tileSize),gridY=Math.floor(nextY/tileSize),hitBuilding=false;
+    if(gridY>=0&&gridY<map.length&&gridX>=0&&gridX<map[0].length){
+      if(map[gridY][gridX]===1){
+        let bLeft=gridX*tileSize+SIDEWALK_WIDTH,bRight=(gridX+1)*tileSize-SIDEWALK_WIDTH,bTop=gridY*tileSize+SIDEWALK_WIDTH,bBottom=(gridY+1)*tileSize-SIDEWALK_WIDTH;
+        if(nextX>bLeft&&nextX<bRight&&nextY>bTop&&nextY<bBottom)hitBuilding=true;
+      }
+    }else hitBuilding=true;
+    if(hitBuilding){ped.dir=(ped.dir+2)%4;ped.x+=DIRS[ped.dir].x*ped.speed;ped.y+=DIRS[ped.dir].y*ped.speed}
+    else{ped.x=nextX;ped.y=nextY}
+    const maxCoord=MAP_SIZE*tileSize;
+    if(ped.x<-100)ped.x=maxCoord+50;
+    if(ped.x>maxCoord+100)ped.x=-50;
+    if(ped.y<-100)ped.y=maxCoord+50;
+    if(ped.y>maxCoord+100)ped.y=-50;
+  }
+
+  for(let car of aiCars){
+    let gridX=Math.floor(car.x/tileSize),gridY=Math.floor(car.y/tileSize);
+    let nextGridX=gridX+DIRS[car.dir].x,nextGridY=gridY+DIRS[car.dir].y;
+    if(nextGridX<0||nextGridX>=map[0].length||nextGridY<0||nextGridY>=map.length||map[nextGridY][nextGridX]===1){
+      let possibleDirs=[];
+      if(gridY+1<map.length&&map[gridY+1][gridX]===0)possibleDirs.push(1);
+      if(gridY-1>=0&&map[gridY-1][gridX]===0)possibleDirs.push(3);
+      if(gridX+1<map[0].length&&map[gridY][gridX+1]===0)possibleDirs.push(0);
+      if(gridX-1>=0&&map[gridY][gridX-1]===0)possibleDirs.push(2);
+      let oppositeDir=(car.dir+2)%4;
+      possibleDirs=possibleDirs.filter(d=>d!==oppositeDir);
+      if(possibleDirs.length>0)car.dir=possibleDirs[Math.floor(Math.random()*possibleDirs.length)];
+      else car.dir=oppositeDir;
+    }
+
+    let shouldStop=false;
+    const dirVec=DIRS[car.dir];
+    for(let ped of pedestrians){
+      if(ped.dead)continue;
+      const dx=ped.x-car.x,dy=ped.y-car.y,dist=Math.hypot(dx,dy);
+      if(dist<70){
+        const dot=dx*dirVec.x+dy*dirVec.y;
+        const cross=Math.abs(dx*dirVec.y-dy*dirVec.x);
+        if(dot>0&&cross<30){shouldStop=true;break}
+      }
+    }
+    if(shouldStop){car.speed=Math.max(0,car.speed-0.2)}
+    else{car.speed=Math.min(car.baseSpeed,car.speed+0.1)}
+
+    car.x+=DIRS[car.dir].x*car.speed;
+    car.y+=DIRS[car.dir].y*car.speed;
+    if(car.dir===0||car.dir===2){
+      let targetY=(gridY*tileSize+tileSize/2)+(car.dir===0?LANE_OFFSET:-LANE_OFFSET);
+      car.y+=(targetY-car.y)*0.1;
+    }else{
+      let targetX=(gridX*tileSize+tileSize/2)+(car.dir===1?-LANE_OFFSET:LANE_OFFSET);
+      car.x+=(targetX-car.x)*0.1;
+    }
+    const maxCoord=MAP_SIZE*tileSize;
+    if(car.x<-200)car.x=maxCoord+100;
+    if(car.x>maxCoord+200)car.x=-100;
+    if(car.y<-200)car.y=maxCoord+100;
+    if(car.y>maxCoord+200)car.y=-100;
+  }
+
+  for(let car of policeCars){
+    car.siren=(car.siren+1)%20;
+    const dx=player.x-car.x,dy=player.y-car.y,dist=Math.hypot(dx,dy);
+    if(dist>20){
+      const angle=Math.atan2(dy,dx);
+      const targetDir=(Math.abs(dx)>Math.abs(dy))?(dx>0?0:2):(dy>0?1:3);
+      car.dir=targetDir;
+      car.x+=Math.cos(angle)*car.speed;
+      car.y+=Math.sin(angle)*car.speed;
+    }
+    const maxCoord=MAP_SIZE*tileSize;
+    if(car.x<-200)car.x=maxCoord+100;
+    if(car.x>maxCoord+200)car.x=-100;
+    if(car.y<-200)car.y=maxCoord+100;
+    if(car.y>maxCoord+200)car.y=-100;
+  }
+
+  if(wantedLevel>0){
+    wantedTimer--;
+    if(wantedTimer<=0){
+      wantedLevel--;
+      wantedTimer=600;
+      updateStarsUI();
+      if(wantedLevel===0)policeCars.length=0;
+    }
+    policeSpawnTimer++;
+    if(policeSpawnTimer>300&&policeCars.length<wantedLevel*2){
+      spawnPoliceCar();
+      policeSpawnTimer=0;
+    }
+  }else{
+    if(policeCars.length>0)policeCars.length=0;
+  }
+
+  for(let ped of pedestrians){
+    if(ped.dead)continue;
+    const dist=Math.hypot(player.x-ped.x,player.y-ped.y);
+    if(dist<player.size/2+ped.r){ped.dead=true;ped.color='#666';ped.speed=0;if(player.inCar)addWanted(1)}
+  }
+  for(let car of aiCars){
+    for(let ped of pedestrians){
+      if(ped.dead)continue;
+      const dist=Math.hypot(car.x-ped.x,car.y-ped.y);
+      if(dist<35){ped.dead=true;ped.color='#666';ped.speed=0}
+    }
+  }
+  for(let car of aiCars){
+    const dx=player.x-car.x,dy=player.y-car.y,dist=Math.hypot(dx,dy);
+    if(dist<32){
+      const angle=Math.atan2(dy,dx);
+      const push=(32-dist)*1.2;
+      player.x+=Math.cos(angle)*push;
+      player.y+=Math.sin(angle)*push;
+      if(moveX||moveY){player.x-=Math.cos(angle)*2;player.y-=Math.sin(angle)*2;}
+      car.x-=Math.cos(angle)*(32-dist);
+      car.y-=Math.sin(angle)*(32-dist);
+      if(player.inCar)addWanted(1);
+    }
+  }
+
+  camera.x=player.x-W/(2*ZOOM);
+  camera.y=player.y-H/(2*ZOOM);
 }
 
-// ПЕШЕХОДЫ
-for(let ped of pedestrians){
-if(ped.dead)continue;
-let nextX=ped.x+DIRS[ped.dir].x*ped.speed,nextY=ped.y+DIRS[ped.dir].y*ped.speed;
-let gridX=Math.floor(nextX/tileSize),gridY=Math.floor(nextY/tileSize),hitBuilding=false;
-if(gridY>=0&&gridY<map.length&&gridX>=0&&gridX<map[0].length){
-if(map[gridY][gridX]===1){
-let bLeft=gridX*tileSize+SIDEWALK_WIDTH,bRight=(gridX+1)*tileSize-SIDEWALK_WIDTH,bTop=gridY*tileSize+SIDEWALK_WIDTH,bBottom=(gridY+1)*tileSize-SIDEWALK_WIDTH;
-if(nextX>bLeft&&nextX<bRight&&nextY>bTop&&nextY<bBottom)hitBuilding=true;
-}
-}else hitBuilding=true;
-if(hitBuilding){ped.dir=(ped.dir+2)%4;ped.x+=DIRS[ped.dir].x*ped.speed;ped.y+=DIRS[ped.dir].y*ped.speed}
-else{ped.x=nextX;ped.y=nextY}
-if(ped.x<-100)ped.x=8*tileSize+50;
-if(ped.x>8*tileSize+100)ped.x=-50;
-if(ped.y<-100)ped.y=8*tileSize+50;
-if(ped.y>8*tileSize+100)ped.y=-50;
+function drawPedestrian(ped){
+  ctx.save();ctx.translate(ped.x,ped.y);const r=ped.r;
+  ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();ctx.ellipse(0,r*0.8,r*0.9,r*0.4,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=ped.dead?'#444':'#333';ctx.fillRect(-r*0.5,r*0.3,r*0.35,r*0.7);ctx.fillRect(r*0.15,r*0.3,r*0.35,r*0.7);
+  ctx.fillStyle=ped.color;ctx.beginPath();ctx.arc(0,0,r*0.8,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=ped.dead?'#888':'#ffd7b5';ctx.beginPath();ctx.arc(0,-r*0.9,r*0.5,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.stroke();
+  ctx.restore();
 }
 
-// ТРАФИК
-for(let car of aiCars){
-let gridX=Math.floor(car.x/tileSize),gridY=Math.floor(car.y/tileSize);
-let nextGridX=gridX+DIRS[car.dir].x,nextGridY=gridY+DIRS[car.dir].y;
-if(nextGridX<0||nextGridX>=map[0].length||nextGridY<0||nextGridY>=map.length||map[nextGridY][nextGridX]===1){
-let possibleDirs=[];
-if(gridY+1<map.length&&map[gridY+1][gridX]===0)possibleDirs.push(1);
-if(gridY-1>=0&&map[gridY-1][gridX]===0)possibleDirs.push(3);
-if(gridX+1<map[0].length&&map[gridY][gridX+1]===0)possibleDirs.push(0);
-if(gridX-1>=0&&map[gridY][gridX-1]===0)possibleDirs.push(2);
-let oppositeDir=(car.dir+2)%4;
-possibleDirs=possibleDirs.filter(d=>d!==oppositeDir);
-if(possibleDirs.length>0)car.dir=possibleDirs[Math.floor(Math.random()*possibleDirs.length)];
-else car.dir=oppositeDir;
-}
-car.x+=DIRS[car.dir].x*car.speed;
-car.y+=DIRS[car.dir].y*car.speed;
-if(car.dir===0||car.dir===2){
-let targetY=(gridY*tileSize+tileSize/2)+(car.dir===0?LANE_OFFSET:-LANE_OFFSET);
-car.y+=(targetY-car.y)*0.1;
-}else{
-let targetX=(gridX*tileSize+tileSize/2)+(car.dir===1?-LANE_OFFSET:LANE_OFFSET);
-car.x+=(targetX-car.x)*0.1;
-}
-if(car.x<-200)car.x=8*tileSize+100;
-if(car.x>8*tileSize+200)car.x=-100;
-if(car.y<-200)car.y=8*tileSize+100;
-if(car.y>8*tileSize+200)car.y=-100;
-}
-
-// ФИЗИКА
-// Игрок сбивает пешеходов
-for(let ped of pedestrians){
-if(ped.dead)continue;
-const dist=Math.hypot(player.x-ped.x,player.y-ped.y);
-if(dist<player.size/2+ped.r){ped.dead=true;ped.color='#666';ped.speed=0}
-}
-// Машины сбивают пешеходов
-for(let car of aiCars){
-for(let ped of pedestrians){
-if(ped.dead)continue;
-const dist=Math.hypot(car.x-ped.x,car.y-ped.y);
-if(dist<35){ped.dead=true;ped.color='#666';ped.speed=0}
-}
-}
-// Игрок сталкивается с машинами (физика)
-for(let car of aiCars){
-const dx=player.x-car.x,dy=player.y-car.y,dist=Math.hypot(dx,dy);
-if(dist<32){
-const angle=Math.atan2(dy,dx);
-const push=(32-dist)*1.2;
-player.x+=Math.cos(angle)*push;
-player.y+=Math.sin(angle)*push;
-if(moveX||moveY){
-player.x-=Math.cos(angle)*2;
-player.y-=Math.sin(angle)*2;
-}
-car.x-=Math.cos(angle)*(32-dist);
-car.y-=Math.sin(angle)*(32-dist);
-}
-}
-camera.x=player.x-W/2;
-camera.y=player.y-H/2;
+function drawMinimap(){
+  const mmSize=120,mmX=20,mmY=55,scale=mmSize/(MAP_SIZE*tileSize);
+  ctx.save();
+  ctx.fillStyle='rgba(0,0,0,.7)';ctx.fillRect(mmX,mmY,mmSize,mmSize);
+  ctx.strokeStyle='#1e8fff';ctx.lineWidth=2;ctx.strokeRect(mmX,mmY,mmSize,mmSize);
+  for(let y=0;y<MAP_SIZE;y++)for(let x=0;x<MAP_SIZE;x++){
+    ctx.fillStyle=map[y][x]===1?'#555':'#222';
+    ctx.fillRect(mmX+x*tileSize*scale,mmY+y*tileSize*scale,tileSize*scale+0.5,tileSize*scale+0.5);
+  }
+  ctx.fillStyle='#ff3333';for(let car of aiCars)ctx.fillRect(mmX+car.x*scale-1,mmY+car.y*scale-1,2,2);
+  for(let ped of pedestrians){if(ped.dead)continue;ctx.fillStyle='#4dc9ff';ctx.fillRect(mmX+ped.x*scale-0.7,mmY+ped.y*scale-0.7,1.5,1.5)}
+  for(let car of policeCars){ctx.fillStyle='#00ff00';ctx.fillRect(mmX+car.x*scale-1,mmY+car.y*scale-1,2,2)}
+  ctx.fillStyle='#ffd700';ctx.beginPath();ctx.arc(mmX+player.x*scale,mmY+player.y*scale,3,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.stroke();
+  ctx.restore();
 }
 
 function draw(){
-ctx.clearRect(0,0,W,H);
-ctx.fillStyle='#1a1a1a';ctx.fillRect(0,0,W,H);
-if(!gameActive)return;
-ctx.save();ctx.translate(-camera.x,-camera.y);
-for(let y=0;y<map.length;y++)for(let x=0;x<map[y].length;x++){
-let px=x*tileSize,py=y*tileSize;
-if(map[y][x]===1){
-ctx.fillStyle='#666';ctx.fillRect(px,py,tileSize,tileSize);
-let buildingSize=tileSize-SIDEWALK_WIDTH*2,offset=SIDEWALK_WIDTH;
-ctx.fillStyle='#444';ctx.fillRect(px+offset,py+offset,buildingSize,buildingSize);
-ctx.fillStyle='#333';ctx.fillRect(px+offset+10,py+offset+10,buildingSize-20,buildingSize-20);
-ctx.fillStyle='#ffeb3b';
-for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(Math.random()>.5)ctx.fillRect(px+offset+25+i*25,py+offset+25+j*25,12,12);
-}else{
-ctx.fillStyle='#222';ctx.fillRect(px,py,tileSize,tileSize);
-ctx.strokeStyle='#ffaa00';ctx.lineWidth=4;ctx.setLineDash([20,20]);
-ctx.beginPath();
-if(x+1<map[y].length&&map[y][x+1]===0){ctx.moveTo(px+tileSize/2,py+tileSize/2);ctx.lineTo(px+tileSize,py+tileSize/2)}
-if(y+1<map.length&&map[y+1][x]===0){ctx.moveTo(px+tileSize/2,py+tileSize/2);ctx.lineTo(px+tileSize/2,py+tileSize)}
-ctx.stroke();ctx.setLineDash([]);
-}
-}
-for(let ped of pedestrians){
-ctx.beginPath();ctx.arc(ped.x,ped.y,ped.r,0,Math.PI*2);
-ctx.fillStyle=ped.color;ctx.fill();
-ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.stroke();
-}
-for(let car of aiCars){
-ctx.save();ctx.translate(car.x,car.y);ctx.rotate(DIRS[car.dir].angle);
-ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(-car.w/2+3,-car.h/3+3,car.w,car.h/1.5);
-ctx.fillStyle=car.color;ctx.fillRect(-car.w/2,-car.h/3,car.w,car.h/1.5);
-ctx.fillStyle='#111';ctx.fillRect(car.w/6,-car.h/4,car.w/3,car.h/2);
-ctx.restore();
-}
-ctx.save();ctx.translate(player.x,player.y);ctx.rotate(player.angle);
-ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(-player.size/2+3,-player.size/3+3,player.size,player.size/1.5);
-ctx.fillStyle=player.color;ctx.fillRect(-player.size/2,-player.size/3,player.size,player.size/1.5);
-ctx.fillStyle='#111';ctx.fillRect(player.size/6,-player.size/4,player.size/3,player.size/2);
-ctx.restore();
-ctx.restore();
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#1a1a1a';ctx.fillRect(0,0,W,H);
+  if(!gameActive)return;
+
+  ctx.save();
+  ctx.translate(W/2,H/2);ctx.scale(ZOOM,ZOOM);ctx.translate(-player.x,-player.y);
+
+  const viewW=W/ZOOM,viewH=H/ZOOM;
+  const startX=Math.max(0,Math.floor((player.x-viewW/2)/tileSize));
+  const endX=Math.min(map[0].length-1,Math.ceil((player.x+viewW/2)/tileSize));
+  const startY=Math.max(0,Math.floor((player.y-viewH/2)/tileSize));
+  const endY=Math.min(map.length-1,Math.ceil((player.y+viewH/2)/tileSize));
+
+  for(let y=startY;y<=endY;y++)for(let x=startX;x<=endX;x++){
+    let px=x*tileSize,py=y*tileSize;
+    if(map[y][x]===1){
+      ctx.fillStyle='#666';ctx.fillRect(px,py,tileSize,tileSize);
+      let buildingSize=tileSize-SIDEWALK_WIDTH*2,offset=SIDEWALK_WIDTH;
+      ctx.fillStyle='#444';ctx.fillRect(px+offset,py+offset,buildingSize,buildingSize);
+      ctx.fillStyle='#333';ctx.fillRect(px+offset+10,py+offset+10,buildingSize-20,buildingSize-20);
+      ctx.fillStyle='#ffeb3b';
+      for(let i=0;i<3;i++)for(let j=0;j<3;j++){
+        if((x*7+y*13+i*3+j*5)%3===0)ctx.fillRect(px+offset+25+i*25,py+offset+25+j*25,12,12);
+      }
+    }else{
+      ctx.fillStyle='#222';ctx.fillRect(px,py,tileSize,tileSize);
+      ctx.strokeStyle='#ffaa00';ctx.lineWidth=4;ctx.setLineDash([20,20]);
+      ctx.beginPath();
+      if(x+1<map[y].length&&map[y][x+1]===0){ctx.moveTo(px+tileSize/2,py+tileSize/2);ctx.lineTo(px+tileSize,py+tileSize/2)}
+      if(y+1<map.length&&map[y+1][x]===0){ctx.moveTo(px+tileSize/2,py+tileSize/2);ctx.lineTo(px+tileSize/2,py+tileSize)}
+      ctx.stroke();ctx.setLineDash([]);
+      let up=(y>0&&map[y-1][x]===0),down=(y<MAP_SIZE-1&&map[y+1][x]===0),left=(x>0&&map[y][x-1]===0),right=(x<MAP_SIZE-1&&map[y][x+1]===0);
+      if(up&&down&&left&&right){
+        ctx.fillStyle='rgba(255,255,255,.85)';
+        for(let i=0;i<5;i++)ctx.fillRect(px+15+i*28,py+tileSize-35,18,12);
+        for(let i=0;i<5;i++)ctx.fillRect(px+15+i*28,py+23,18,12);
+        for(let i=0;i<5;i++)ctx.fillRect(px+23,py+15+i*28,12,18);
+        for(let i=0;i<5;i++)ctx.fillRect(px+tileSize-35,py+15+i*28,12,18);
+      }
+    }
+  }
+
+  for(let ped of pedestrians)drawPedestrian(ped);
+
+  for(let car of aiCars){
+    ctx.save();ctx.translate(car.x,car.y);ctx.rotate(DIRS[car.dir].angle);
+    ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(-car.w/2+3,-car.h/3+3,car.w,car.h/1.5);
+    ctx.fillStyle=car.color;ctx.fillRect(-car.w/2,-car.h/3,car.w,car.h/1.5);
+    ctx.fillStyle='#111';ctx.fillRect(car.w/6,-car.h/4,car.w/3,car.h/2);
+    ctx.restore();
+  }
+
+  for(let car of policeCars){
+    ctx.save();ctx.translate(car.x,car.y);ctx.rotate(DIRS[car.dir].angle);
+    ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(-car.w/2+3,-car.h/3+3,car.w,car.h/1.5);
+    ctx.fillStyle='#fff';ctx.fillRect(-car.w/2,-car.h/3,car.w,car.h/1.5);
+    ctx.fillStyle='#1e3a8a';ctx.fillRect(-car.w/2,-car.h/6,car.w/3,car.h/3);
+    ctx.fillStyle='#111';ctx.fillRect(car.w/6,-car.h/4,car.w/3,car.h/2);
+    ctx.fillStyle=car.siren<10?'#ff0000':'#0066ff';
+    ctx.beginPath();ctx.arc(0,-car.h/6,6,0,Math.PI*2);ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.save();ctx.translate(player.x,player.y);ctx.rotate(player.angle);
+  if(player.inCar){
+    ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(-player.size/2+3,-player.size/3+3,player.size,player.size/1.5);
+    ctx.fillStyle=player.color;ctx.fillRect(-player.size/2,-player.size/3,player.size,player.size/1.5);
+    ctx.fillStyle='#111';ctx.fillRect(player.size/6,-player.size/4,player.size/3,player.size/2);
+  }else{
+    const r=player.size*0.5;
+    ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();ctx.ellipse(0,r*0.8,r*0.9,r*0.4,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#333';ctx.fillRect(-r*0.5,r*0.3,r*0.35,r*0.7);ctx.fillRect(r*0.15,r*0.3,r*0.35,r*0.7);
+    ctx.fillStyle=player.color;ctx.beginPath();ctx.arc(0,0,r*0.8,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#ffd7b5';ctx.beginPath();ctx.arc(0,-r*0.9,r*0.5,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.stroke();
+  }
+  ctx.restore();
+  ctx.restore();
+
+  drawMinimap();
 }
 
-function gameLoop(){update();draw();animationId=requestAnimationFrame(gameLoop)}
+function gameLoop(){
+  try{ update(); }catch(e){ alert('Ошибка update: '+e.message); return; }
+  try{ draw(); }catch(e){ alert('Ошибка draw: '+e.message); return; }
+  animationId=requestAnimationFrame(gameLoop);
+}
 
 document.getElementById('startBtn').addEventListener('click',()=>{
-document.getElementById('menu').style.display='none';
-document.getElementById('ui').style.display='block';
-document.getElementById('backToMenuBtn').style.display='block';
-joyBase.style.display='block';
-resize();initGame();
-if(animationId)cancelAnimationFrame(animationId);
-gameLoop();
+  document.getElementById('menu').style.display='none';
+  document.getElementById('ui').style.display='block';
+  document.getElementById('backToMenuBtn').style.display='block';
+  document.getElementById('stars').style.display='block';
+  document.getElementById('exitBtn').style.display='flex';
+  joyBase.style.display='block';
+  resize();initGame();
+  if(animationId)cancelAnimationFrame(animationId);
+  gameLoop();
 });
 
 document.getElementById('backToMenuBtn').addEventListener('click',()=>{
-gameActive=false;
-document.getElementById('menu').style.display='flex';
-document.getElementById('ui').style.display='none';
-document.getElementById('backToMenuBtn').style.display='none';
-joyBase.style.display='none';
-if(animationId)cancelAnimationFrame(animationId);
-animationId=null;
+  gameActive=false;
+  document.getElementById('menu').style.display='flex';
+  document.getElementById('ui').style.display='none';
+  document.getElementById('backToMenuBtn').style.display='none';
+  document.getElementById('stars').style.display='none';
+  document.getElementById('exitBtn').style.display='none';
+  joyBase.style.display='none';
+  if(animationId)cancelAnimationFrame(animationId);
+  animationId=null;
 });
-resize();
+try{ resize(); }catch(e){ alert('Ошибка resize: '+e.message); }
 </script>
 </body>
 </html>
